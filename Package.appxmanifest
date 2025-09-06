@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" 
+         xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest" 
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" 
+         xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap uap3 mp rescap">
+
+  <Identity Name="SmartDiskTech.SmartDiskManager"
+            Publisher="CN=SmartDisk Tech, O=SmartDisk Technology Co., Ltd., C=CN"
+            Version="1.0.0.0" />
+
+  <mp:PhoneIdentity PhoneProductId="12345678-9abc-def0-1234-56789abcdef0" 
+                    PhonePublisherId="00000000-0000-0000-0000-000000000000" />
+
+  <Properties>
+    <DisplayName>智能磁盘管家</DisplayName>
+    <PublisherDisplayName>SmartDisk Tech</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>专业的磁盘清理和优化工具，帮助用户轻松管理磁盘空间，提升系统性能。支持深度清理、实时监控、定时任务等功能。</Description>
+    <PackageIntegrityFile>AppxBlockMap.xml</PackageIntegrityFile>
+    <PackageIntegrityMode>enabled</PackageIntegrityMode>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22000.0" />
+    <PackageDependency Name="Microsoft.WindowsAppRuntime.1.4" MinVersion="4.0.0.0" Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="zh-CN" />
+    <Resource Language="en-US" />
+  </Resources>
+
+  <Applications>
+    <Application Id="SmartDiskManager" Executable="SmartDiskManager.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="智能磁盘管家"
+                          Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png"
+                          Description="专业的磁盘清理和优化工具"
+                          BackgroundColor="transparent">
+        
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" 
+                         Square71x71Logo="Assets\SmallTile.png"
+                         Square310x310Logo="Assets\LargeTile.png"
+                         ShortName="磁盘管家">
+          <uap:ShowNameOnTiles>
+            <uap:ShowOn Tile="square150x150Logo" />
+            <uap:ShowOn Tile="wide310x150Logo" />
+            <uap:ShowOn Tile="square310x310Logo" />
+          </uap:ShowNameOnTiles>
+        </uap:DefaultTile>
+
+        <uap:SplashScreen Image="Assets\SplashScreen.png" 
+                          BackgroundColor="transparent" 
+                          uap3:BackgroundImageHorizontalAlignment="center"
+                          uap3:BackgroundImageVerticalAlignment="center" />
+
+        <uap:InitialRotationPreference>
+          <uap:Rotation Preference="landscape" />
+        </uap:InitialRotationPreference>
+      </uap:VisualElements>
+
+      <!-- 文件关联 -->
+      <Extensions>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="smartdiskmanager-config">
+            <uap:SupportedFileTypes>
+              <uap:FileType ContentType="application/json">.sdconfig</uap:FileType>
+            </uap:SupportedFileTypes>
+            <uap:DisplayName>SmartDiskManager Configuration</uap:DisplayName>
+            <uap:Logo>Assets\FileAssociation.png</uap:Logo>
+            <uap:InfoTip>智能磁盘管家配置文件</uap:InfoTip>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+
+        <!-- 协议关联 -->
+        <uap:Extension Category="windows.protocol">
+          <uap:Protocol Name="smartdiskmanager">
+            <uap:DisplayName>Smart Disk Manager Protocol</uap:DisplayName>
+            <uap:Logo>Assets\Protocol.png</uap:Logo>
+          </uap:Protocol>
+        </uap:Extension>
+
+        <!-- 启动任务 -->
+        <uap:Extension Category="windows.startupTask">
+          <uap:StartupTask TaskId="SmartDiskManagerStartup"
+                           Enabled="false"
+                           DisplayName="智能磁盘管家开机启动" />
+        </uap:Extension>
+
+        <!-- 后台任务 -->
+        <Extension Category="windows.backgroundTasks" EntryPoint="SmartDiskManager.BackgroundTask">
+          <BackgroundTasks>
+            <Task Type="timer" />
+            <Task Type="systemEvent" />
+          </BackgroundTasks>
+        </Extension>
+
+        <!-- 通知 -->
+        <uap:Extension Category="windows.toastNotificationActivation">
+          <uap:ToastNotificationActivation ToastActivatorCLSID="12345678-9ABC-DEF0-1234-56789ABCDEF0" />
+        </uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <!-- 基础功能 -->
+    <Capability Name="internetClient" />
+    <Capability Name="privateNetworkClientServer" />
+    
+    <!-- 文件系统访问 -->
+    <uap:Capability Name="documentsLibrary" />
+    <uap:Capability Name="picturesLibrary" />
+    <uap:Capability Name="videosLibrary" />
+    <uap:Capability Name="musicLibrary" />
+    
+    <!-- 受限功能 -->
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+    <rescap:Capability Name="allowElevation" />
+    
+    <!-- 系统信息访问 -->
+    <DeviceCapability Name="location" />
+    
+    <!-- 用户活动 -->
+    <uap:Capability Name="userAccountInformation" />
+    
+    <!-- 通知 -->
+    <DeviceCapability Name="webcam" />
+    <DeviceCapability Name="microphone" />
+  </Capabilities>
+
+  <!-- 包扩展点 -->
+  <Extensions>
+    <!-- COM 激活 -->
+    <Extension Category="windows.activatableClass.inProcessServer">
+      <InProcessServer>
+        <Path>SmartDiskManager.exe</Path>
+        <ActivatableClass ActivatableClassId="SmartDiskManager.ToastNotificationActivator" ThreadingModel="sta" />
+      </InProcessServer>
+    </Extension>
+  </Extensions>
+
+</Package>

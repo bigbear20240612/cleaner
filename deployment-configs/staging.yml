@@ -1,0 +1,411 @@
+# ===============================================================================
+# 智能磁盘管家测试环境部署配置
+# ===============================================================================
+
+# 应用程序基本信息
+application:
+  name: "智能磁盘管家"
+  version: "${VERSION:-1.0.0}"
+  environment: "staging"
+  description: "智能磁盘管家测试环境 - 用于发布前验证"
+
+# 部署配置
+deployment:
+  # 部署策略
+  strategy: "recreate"  # blue-green, rolling, recreate
+  timeout: 180  # 部署超时时间（秒）
+  
+  # 部署路径
+  paths:
+    base: "C:\\Staging\\SmartDiskManager"
+    backup: "C:\\Staging\\Backups\\SmartDiskManager"
+    logs: "C:\\Staging\\SmartDiskManager\\Logs"
+    data: "C:\\Staging\\SmartDiskManager\\Data"
+    config: "C:\\Staging\\SmartDiskManager\\Config"
+  
+  # 平台支持 (测试环境主要测试x64)
+  platforms:
+    - name: "win-x64"
+      primary: true
+      description: "Windows x64"
+    - name: "win-x86" 
+      primary: false
+      description: "Windows x86"
+  
+  # 部署前检查 (相对宽松)
+  pre_deployment:
+    checks:
+      - name: "disk_space"
+        type: "powershell"
+        script: |
+          $freeSpace = (Get-WmiObject -Class Win32_LogicalDisk -Filter "DeviceID='C:'").FreeSpace / 1GB
+          if ($freeSpace -lt 2) {
+            throw "磁盘空间不足：需要至少2GB可用空间，当前可用：$([math]::Round($freeSpace, 2))GB"
+          }
+        required: true
+        
+      - name: "system_requirements"
+        type: "powershell" 
+        script: |
+          # 检查操作系统版本
+          $osVersion = [System.Environment]::OSVersion.Version
+          $minVersion = [Version]"10.0.17763"  # Windows 10 1809
+          if ($osVersion -lt $minVersion) {
+            Write-Warning "操作系统版本可能过低，建议升级到Windows 10 1809或更高版本"
+          }
+        required: false
+
+# 服务配置
+service:
+  name: "SmartDiskManagerStagingService"
+  display_name: "智能磁盘管家测试服务"
+  description: "智能磁盘管家测试环境后台服务"
+  
+  # 服务启动配置
+  startup_type: "manual"  # automatic, manual, disabled
+  delayed_start: false
+  failure_actions:
+    - action: "restart"
+      delay: 3000  # 3秒后重启
+    - action: "none"
+      delay: 0
+  
+  # 服务账户
+  service_account:
+    type: "LocalSystem"
+
+# 数据库配置
+database:
+  type: "sqlite"
+  connection_string: "Data Source=${DEPLOYMENT_PATH}\\Data\\smartdisk-staging.db;Version=3;"
+  backup:
+    enabled: true
+    interval: "daily"
+    retention_days: 7  # 短期保留
+    compression: true
+  
+  # 数据库维护
+  maintenance:
+    vacuum_enabled: true
+    vacuum_schedule: "daily"  # 更频繁的维护
+    integrity_check: true
+
+# 日志配置 (更详细的日志)
+logging:
+  level: "Debug"  # 测试环境使用详细日志
+  
+  # 文件日志
+  file:
+    enabled: true
+    path: "${DEPLOYMENT_PATH}\\Logs\\app-staging-.txt"
+    rolling_interval: "Day"
+    retention_files: 7  # 短期保留
+    file_size_limit: 50485760  # 50MB，更大的日志文件
+    
+  # Windows事件日志
+  event_log:
+    enabled: true
+    source: "SmartDiskManagerStaging"
+    log_name: "Application"
+    
+  # 性能计数器日志
+  performance:
+    enabled: true
+    interval: 60  # 1分钟，更频繁的监控
+    retention_days: 3
+
+# 监控配置 (增强监控)
+monitoring:
+  health_check:
+    enabled: true
+    endpoint: "/health"
+    interval: 15  # 更频繁的健康检查
+    timeout: 5
+    
+  # 性能指标
+  metrics:
+    enabled: true
+    collection_interval: 30  # 更频繁的指标收集
+    
+    # CPU监控 (更严格的阈值)
+    cpu:
+      threshold_warning: 50   # %
+      threshold_critical: 80  # %
+      
+    # 内存监控  
+    memory:
+      threshold_warning: 256  # MB
+      threshold_critical: 512 # MB
+      
+    # 磁盘监控
+    disk:
+      free_space_warning: 5   # GB
+      free_space_critical: 2  # GB
+      
+  # 告警配置
+  alerts:
+    enabled: true
+    channels:
+      - type: "event_log"
+        enabled: true
+      - type: "webhook"
+        enabled: true
+        url: "${STAGING_WEBHOOK_URL:-http://localhost:3000/webhook/staging}"
+
+# 安全配置 (相对宽松)
+security:
+  # 代码签名验证
+  code_signing:
+    verify: false  # 测试环境可能使用未签名的构建
+    
+  # 防病毒排除
+  antivirus_exclusions:
+    files:
+      - "${DEPLOYMENT_PATH}\\SmartDiskManager.exe"
+    folders:
+      - "${DEPLOYMENT_PATH}"
+    processes:
+      - "SmartDiskManager.exe"
+      
+  # Windows Defender排除
+  defender_exclusions:
+    enabled: true
+    auto_configure: true
+
+# 网络配置 (启用HTTP用于测试)
+network:
+  # HTTP监听配置
+  http:
+    enabled: true
+    port: 8080
+    bind_address: "0.0.0.0"  # 允许外部访问
+    
+  # HTTPS配置  
+  https:
+    enabled: false
+    
+  # 防火墙规则
+  firewall:
+    enabled: true
+    rules:
+      - name: "Allow HTTP"
+        action: "allow"
+        protocol: "tcp"
+        port: 8080
+
+# 备份配置 (频繁备份用于测试恢复)
+backup:
+  # 应用程序备份
+  application:
+    enabled: true
+    schedule: "0 */6 * * *"  # 每6小时备份一次
+    retention_days: 7
+    include_data: true
+    include_logs: true  # 测试环境包含日志
+    compression: true
+    
+  # 配置备份
+  configuration:
+    enabled: true
+    schedule: "0 */2 * * *"  # 每2小时备份一次
+    retention_days: 14
+    
+  # 备份验证
+  verification:
+    enabled: true
+    schedule: "0 4 * * *"  # 每天验证
+
+# 更新配置
+updates:
+  # 自动更新 (测试环境可以启用)
+  auto_update:
+    enabled: true
+    channel: "beta"  # 使用beta频道
+    check_interval: "hourly"  # 更频繁检查
+    
+  # 更新窗口
+  maintenance_window:
+    enabled: false  # 测试环境随时可以更新
+    
+  # 回滚配置
+  rollback:
+    enabled: true
+    backup_before_update: true
+    automatic_rollback: true  # 自动回滚失败的更新
+
+# 性能优化 (适合测试)
+performance:
+  # 启动优化
+  startup:
+    priority: "normal"
+    affinity: "auto"
+    
+  # 内存优化
+  memory:
+    working_set_limit: 1024  # MB
+    garbage_collection: "workstation"  # 测试环境使用workstation GC
+    
+  # 磁盘I/O优化
+  disk_io:
+    priority: "normal"
+    
+  # 网络优化
+  network:
+    connection_limit: 50
+    timeout: 15
+
+# 环境变量
+environment_variables:
+  ASPNETCORE_ENVIRONMENT: "Staging"
+  DOTNET_ENVIRONMENT: "Staging" 
+  SMARTDISK_ENVIRONMENT: "Staging"
+  SMARTDISK_CONFIG_PATH: "${DEPLOYMENT_PATH}\\Config"
+  SMARTDISK_DATA_PATH: "${DEPLOYMENT_PATH}\\Data"
+  SMARTDISK_LOG_PATH: "${DEPLOYMENT_PATH}\\Logs"
+  SMARTDISK_ENABLE_DEBUG: "true"
+  SMARTDISK_TELEMETRY_ENDPOINT: "${STAGING_TELEMETRY_ENDPOINT:-http://localhost:3000/telemetry}"
+
+# 部署后验证 (更全面的测试)
+post_deployment:
+  verification:
+    enabled: true
+    tests:
+      - name: "service_start"
+        type: "powershell"
+        script: |
+          Start-Sleep -Seconds 5
+          $service = Get-Service -Name "SmartDiskManagerStagingService" -ErrorAction SilentlyContinue
+          if (!$service -or $service.Status -ne 'Running') {
+            throw "测试服务未正确启动"
+          }
+          Write-Host "测试服务启动验证通过"
+        timeout: 30
+        
+      - name: "http_endpoint"
+        type: "powershell" 
+        script: |
+          try {
+            $response = Invoke-WebRequest -Uri "http://localhost:8080/health" -TimeoutSec 10
+            if ($response.StatusCode -ne 200) {
+              throw "HTTP端点响应异常：$($response.StatusCode)"
+            }
+            Write-Host "HTTP端点验证通过"
+          } catch {
+            Write-Warning "HTTP端点验证失败，但继续部署：$_"
+          }
+        timeout: 15
+        
+      - name: "database_connection"
+        type: "powershell"
+        script: |
+          $dbPath = "${DEPLOYMENT_PATH}\\Data\\smartdisk-staging.db"
+          if (!(Test-Path $dbPath)) {
+            Write-Warning "数据库文件不存在，将在首次运行时创建：$dbPath"
+          } else {
+            Write-Host "数据库文件验证通过"
+          }
+        timeout: 5
+        
+  # smoke tests (扩展的功能测试)
+  smoke_tests:
+    enabled: true
+    timeout: 600  # 更长的测试超时
+    tests:
+      - name: "comprehensive_functionality"
+        description: "全面功能验证"
+        script: |
+          Write-Host "执行全面功能验证..."
+          # 可以添加自动化UI测试、API测试等
+          
+      - name: "performance_baseline"
+        description: "性能基线测试"
+        script: |
+          Write-Host "执行性能基线测试..."
+          # 可以添加性能测试脚本
+          
+      - name: "integration_tests"
+        description: "集成测试"
+        script: |
+          Write-Host "执行集成测试..."
+          # 可以运行集成测试套件
+
+# 测试数据配置
+test_data:
+  # 自动生成测试数据
+  auto_generate:
+    enabled: true
+    scenarios:
+      - name: "basic_usage"
+        description: "基本使用场景的测试数据"
+      - name: "edge_cases"
+        description: "边界情况测试数据"
+      - name: "performance_load"
+        description: "性能测试数据"
+        
+  # 数据清理
+  cleanup:
+    enabled: true
+    schedule: "0 0 * * 0"  # 每周清理一次
+
+# 故障恢复 (快速恢复用于测试)
+disaster_recovery:
+  # 自动故障检测
+  failure_detection:
+    enabled: true
+    checks:
+      - name: "process_health"
+        interval: 30  # 更频繁的检查
+        script: |
+          $process = Get-Process -Name "SmartDiskManager" -ErrorAction SilentlyContinue
+          if (!$process) { exit 1 }
+          
+      - name: "http_health"
+        interval: 60
+        script: |
+          try {
+            $response = Invoke-WebRequest -Uri "http://localhost:8080/health" -TimeoutSec 5
+            if ($response.StatusCode -ne 200) { exit 1 }
+          } catch { exit 1 }
+          
+  # 自动恢复动作
+  recovery_actions:
+    - condition: "process_failure"
+      actions:
+        - type: "restart_application"
+          max_attempts: 2
+        - type: "alert"
+        - type: "collect_diagnostics"
+          
+    - condition: "http_failure"  
+      actions:
+        - type: "restart_service"
+          max_attempts: 1
+        - type: "restart_application"
+          max_attempts: 1
+        - type: "alert"
+
+# 测试工具集成
+testing:
+  # 自动化测试
+  automation:
+    enabled: true
+    framework: "powershell"  # powershell, selenium, postman
+    test_suites:
+      - name: "api_tests"
+        enabled: true
+        schedule: "*/30 * * * *"  # 每30分钟运行一次
+      - name: "ui_tests"
+        enabled: false  # 根据需要启用
+        schedule: "0 */4 * * *"   # 每4小时运行一次
+        
+  # 负载测试
+  load_testing:
+    enabled: true
+    tool: "custom"
+    scenarios:
+      - name: "normal_load"
+        concurrent_users: 5
+        duration: 300  # 5分钟
+      - name: "peak_load"
+        concurrent_users: 20
+        duration: 120  # 2分钟

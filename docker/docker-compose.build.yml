@@ -1,0 +1,75 @@
+# ============================================================================
+# 智能磁盘管家 Docker Compose 构建配置
+# 用于本地开发和 CI/CD 多平台构建
+# ============================================================================
+
+version: '3.8'
+
+services:
+  # ================== 构建服务 ==================
+  build-x64:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.build
+      args:
+        PLATFORM: win-x64
+        CONFIGURATION: Release
+        VERSION: ${VERSION:-1.0.0}
+    volumes:
+      - ../artifacts:/app/artifacts
+    environment:
+      - PLATFORM=win-x64
+      - CONFIGURATION=Release
+      - VERSION=${VERSION:-1.0.0}
+
+  build-x86:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.build
+      args:
+        PLATFORM: win-x86
+        CONFIGURATION: Release
+        VERSION: ${VERSION:-1.0.0}
+    volumes:
+      - ../artifacts:/app/artifacts
+    environment:
+      - PLATFORM=win-x86
+      - CONFIGURATION=Release
+      - VERSION=${VERSION:-1.0.0}
+
+  build-arm64:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.build
+      args:
+        PLATFORM: win-arm64
+        CONFIGURATION: Release
+        VERSION: ${VERSION:-1.0.0}
+    volumes:
+      - ../artifacts:/app/artifacts
+    environment:
+      - PLATFORM=win-arm64
+      - CONFIGURATION=Release
+      - VERSION=${VERSION:-1.0.0}
+
+  # ================== 测试服务 ==================
+  test:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.test
+    volumes:
+      - ../TestResults:/app/TestResults
+    environment:
+      - CONFIGURATION=Release
+    depends_on:
+      - build-x64
+
+  # ================== 代码分析服务 ==================
+  code-analysis:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.analysis
+    volumes:
+      - ../CodeAnalysisResults:/app/CodeAnalysisResults
+    environment:
+      - CONFIGURATION=Release

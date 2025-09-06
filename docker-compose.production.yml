@@ -1,0 +1,347 @@
+# ===============================================================================
+# 智能磁盘管家生产级 Docker Compose 配置
+# 用于构建、测试和打包应用程序的完整流水线
+# ===============================================================================
+
+version: '3.8'
+
+# 共享网络
+networks:
+  smartdiskmanager-network:
+    driver: bridge
+    name: smartdiskmanager-net
+
+# 共享卷
+volumes:
+  nuget-packages:
+    driver: local
+    name: smartdiskmanager-nuget
+  build-artifacts:
+    driver: local
+    name: smartdiskmanager-artifacts
+  test-results:
+    driver: local
+    name: smartdiskmanager-tests
+
+services:
+  # ===== 生产构建服务 =====
+  production-build:
+    container_name: smartdiskmanager-production-build
+    build:
+      context: .
+      dockerfile: Dockerfile.production
+      target: package
+      args:
+        - BUILD_CONFIGURATION=Release
+        - VERSION=${VERSION:-1.0.0.0}
+        - SKIP_TESTS=${SKIP_TESTS:-false}
+        - ENABLE_CODE_ANALYSIS=${ENABLE_CODE_ANALYSIS:-true}
+      labels:
+        - "com.smartdisk.component=build"
+        - "com.smartdisk.environment=production"
+    image: smartdiskmanager:production-build
+    volumes:
+      - build-artifacts:/app/artifacts
+      - nuget-packages:/nuget/packages
+      - test-results:/app/TestResults
+      - ./build-logs:/app/build-logs
+    networks:
+      - smartdiskmanager-network
+    environment:
+      - BUILD_CONFIGURATION=Release
+      - VERSION=${VERSION:-1.0.0.0}
+      - SKIP_TESTS=${SKIP_TESTS:-false}
+      - ENABLE_CODE_ANALYSIS=${ENABLE_CODE_ANALYSIS:-true}
+      - CI=true
+      - DOCKER_BUILD=true
+    healthcheck:
+      test: ["CMD", "powershell", "-Command", "if (Test-Path '/app/artifacts') { exit 0 } else { exit 1 }"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 300s
+    restart: no
+    profiles: ["production", "build", "all"]
+
+  # ===== 快速构建服务 (跳过测试) =====
+  fast-build:
+    container_name: smartdiskmanager-fast-build
+    build:
+      context: .
+      dockerfile: Dockerfile.production
+      target: package
+      args:
+        - BUILD_CONFIGURATION=Release
+        - VERSION=${VERSION:-1.0.0.0}
+        - SKIP_TESTS=true
+        - ENABLE_CODE_ANALYSIS=false
+    image: smartdiskmanager:fast-build
+    volumes:
+      - build-artifacts:/app/artifacts
+      - nuget-packages:/nuget/packages
+    networks:
+      - smartdiskmanager-network
+    environment:
+      - BUILD_CONFIGURATION=Release
+      - VERSION=${VERSION:-1.0.0.0}
+      - SKIP_TESTS=true
+      - ENABLE_CODE_ANALYSIS=false
+      - CI=true
+      - DOCKER_BUILD=true
+    restart: no
+    profiles: ["fast", "build", "all"]
+
+  # ===== 开发环境服务 =====
+  development:
+    container_name: smartdiskmanager-development
+    build:
+      context: .
+      dockerfile: Dockerfile.production
+      target: development
+    image: smartdiskmanager:development
+    volumes:
+      - .:/app
+      - nuget-packages:/nuget/packages
+      - build-artifacts:/app/artifacts
+      - test-results:/app/TestResults
+    networks:
+      - smartdiskmanager-network
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - DOTNET_ENVIRONMENT=Development
+      - BUILD_CONFIGURATION=Debug
+    ports:
+      - "8080:8080"
+      - "8443:8443"
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+    profiles: ["development", "dev", "all"]
+
+  # ===== 运行时服务 =====
+  runtime:
+    container_name: smartdiskmanager-runtime
+    build:
+      context: .
+      dockerfile: Dockerfile.production
+      target: runtime
+      args:
+        - VERSION=${VERSION:-1.0.0.0}
+    image: smartdiskmanager:runtime
+    volumes:
+      - smartdiskmanager-data:/app/data
+      - smartdiskmanager-logs:/app/logs
+    networks:
+      - smartdiskmanager-network
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - VERSION=${VERSION:-1.0.0.0}
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "powershell", "-File", "/app/healthcheck.ps1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+    depends_on:
+      - production-build
+    profiles: ["runtime", "production", "all"]
+
+  # ===== 测试服务 =====
+  test-runner:
+    container_name: smartdiskmanager-test-runner
+    build:
+      context: .
+      dockerfile: Dockerfile.production
+      target: build
+      args:
+        - BUILD_CONFIGURATION=Debug
+        - SKIP_TESTS=false
+        - ENABLE_CODE_ANALYSIS=true
+    image: smartdiskmanager:test-runner
+    volumes:
+      - test-results:/app/TestResults
+      - nuget-packages:/nuget/packages
+    networks:
+      - smartdiskmanager-network
+    environment:
+      - BUILD_CONFIGURATION=Debug
+      - SKIP_TESTS=false
+      - ENABLE_CODE_ANALYSIS=true
+      - DOTNET_ENVIRONMENT=Testing
+    command: >
+      powershell -Command "
+      Write-Host 'Running comprehensive test suite...' -ForegroundColor Green;
+      dotnet test SmartDiskManager.csproj 
+        --configuration Debug 
+        --logger 'console;verbosity=detailed' 
+        --logger 'trx;LogFileName=TestResults-Full.trx' 
+        --collect:'XPlat Code Coverage' 
+        --results-directory /app/TestResults
+        -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover;
+      Write-Host 'Tests completed!' -ForegroundColor Green;
+      "
+    restart: no
+    profiles: ["test", "testing", "all"]
+
+  # ===== 代码质量分析服务 =====
+  code-analysis:
+    container_name: smartdiskmanager-code-analysis
+    build:
+      context: .
+      dockerfile: Dockerfile.production
+      target: build
+      args:
+        - ENABLE_CODE_ANALYSIS=true
+    image: smartdiskmanager:code-analysis
+    volumes:
+      - test-results:/app/TestResults
+      - ./analysis-results:/app/analysis-results
+      - nuget-packages:/nuget/packages
+    networks:
+      - smartdiskmanager-network
+    environment:
+      - ENABLE_CODE_ANALYSIS=true
+      - SONAR_TOKEN=${SONAR_TOKEN:-}
+      - SONAR_PROJECT_KEY=${SONAR_PROJECT_KEY:-smartdiskmanager}
+    command: >
+      powershell -Command "
+      Write-Host 'Running code quality analysis...' -ForegroundColor Green;
+      try {
+        if ($env:SONAR_TOKEN) {
+          Write-Host 'Starting SonarScanner...' -ForegroundColor Blue;
+          dotnet sonarscanner begin 
+            /k:$env:SONAR_PROJECT_KEY 
+            /d:sonar.token=$env:SONAR_TOKEN 
+            /d:sonar.cs.opencover.reportsPaths='/app/TestResults/**/coverage.*.xml' 
+            /d:sonar.coverage.exclusions='**/*Test*.cs,**/*Mock*.cs';
+        }
+        dotnet build SmartDiskManager.csproj --configuration Release --verbosity detailed;
+        dotnet test SmartDiskManager.csproj 
+          --configuration Release 
+          --collect:'XPlat Code Coverage' 
+          --results-directory /app/TestResults;
+        if ($env:SONAR_TOKEN) {
+          dotnet sonarscanner end /d:sonar.token=$env:SONAR_TOKEN;
+        }
+        security-scan SmartDiskManager.csproj --output /app/analysis-results/security-report.json;
+        Write-Host 'Code analysis completed!' -ForegroundColor Green;
+      } catch {
+        Write-Warning 'Code analysis encountered issues: $_';
+      }
+      "
+    restart: no
+    profiles: ["analysis", "quality", "all"]
+
+  # ===== 性能测试服务 =====
+  performance-test:
+    container_name: smartdiskmanager-performance-test
+    build:
+      context: .
+      dockerfile: Dockerfile.production
+      target: build
+    image: smartdiskmanager:performance-test
+    volumes:
+      - test-results:/app/TestResults
+      - ./performance-results:/app/performance-results
+    networks:
+      - smartdiskmanager-network
+    environment:
+      - DOTNET_ENVIRONMENT=Testing
+      - PERFORMANCE_TEST=true
+    command: >
+      powershell -Command "
+      Write-Host 'Running performance tests...' -ForegroundColor Green;
+      try {
+        dotnet test SmartDiskManager.csproj 
+          --configuration Release 
+          --filter 'Category=Performance' 
+          --logger 'console;verbosity=detailed' 
+          --results-directory /app/TestResults;
+        Write-Host 'Performance tests completed!' -ForegroundColor Green;
+      } catch {
+        Write-Warning 'Performance tests failed: $_';
+        exit 1;
+      }
+      "
+    depends_on:
+      - runtime
+    restart: no
+    profiles: ["performance", "test", "all"]
+
+  # ===== 工件提取服务 =====
+  artifact-extractor:
+    container_name: smartdiskmanager-artifact-extractor
+    image: mcr.microsoft.com/windows/servercore:ltsc2022
+    volumes:
+      - build-artifacts:/source
+      - ./output:/output
+    networks:
+      - smartdiskmanager-network
+    command: >
+      powershell -Command "
+      Write-Host 'Extracting build artifacts...' -ForegroundColor Green;
+      if (Test-Path '/source') {
+        New-Item -ItemType Directory -Force -Path '/output' | Out-Null;
+        Copy-Item -Path '/source/*' -Destination '/output/' -Recurse -Force;
+        Get-ChildItem '/output' -Recurse | ForEach-Object {
+          Write-Host 'Extracted: ' -NoNewline -ForegroundColor Green;
+          Write-Host $_.FullName -ForegroundColor White;
+        };
+        Write-Host 'Artifact extraction completed!' -ForegroundColor Green;
+      } else {
+        Write-Warning 'No artifacts found to extract!';
+        exit 1;
+      }
+      "
+    depends_on:
+      - production-build
+    restart: no
+    profiles: ["extract", "production", "build", "all"]
+
+# 额外的共享卷用于持久化数据
+volumes:
+  smartdiskmanager-data:
+    driver: local
+    name: smartdiskmanager-data
+  smartdiskmanager-logs:
+    driver: local
+    name: smartdiskmanager-logs
+
+# ===============================================================================
+# 使用说明:
+# 
+# 1. 生产构建:
+#    docker-compose --profile production up --build
+#    
+# 2. 快速构建 (跳过测试):
+#    docker-compose --profile fast up --build
+#    
+# 3. 开发环境:
+#    docker-compose --profile development up --build
+#    
+# 4. 运行测试:
+#    docker-compose --profile test up --build
+#    
+# 5. 代码质量分析:
+#    SONAR_TOKEN=your_token docker-compose --profile analysis up --build
+#    
+# 6. 完整流水线:
+#    docker-compose --profile all up --build
+#    
+# 7. 提取构建产物:
+#    docker-compose --profile extract up
+#    
+# 8. 清理:
+#    docker-compose down --volumes --remove-orphans
+#    docker system prune -f
+#    
+# 环境变量:
+# - VERSION: 应用程序版本 (默认: 1.0.0.0)
+# - SKIP_TESTS: 跳过测试 (默认: false)
+# - ENABLE_CODE_ANALYSIS: 启用代码分析 (默认: true)
+# - SONAR_TOKEN: SonarQube 令牌
+# - SONAR_PROJECT_KEY: SonarQube 项目键
+# ===============================================================================

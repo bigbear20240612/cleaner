@@ -1,0 +1,390 @@
+# ===============================================================================
+# 智能磁盘管家开发环境部署配置
+# ===============================================================================
+
+# 应用程序基本信息
+application:
+  name: "智能磁盘管家"
+  version: "${VERSION:-1.0.0-dev}"
+  environment: "development"
+  description: "智能磁盘管家开发环境 - 用于开发和调试"
+
+# 部署配置
+deployment:
+  # 部署策略
+  strategy: "recreate"  # 开发环境快速重新部署
+  timeout: 60   # 短超时时间
+  
+  # 部署路径
+  paths:
+    base: "C:\\Development\\SmartDiskManager"
+    backup: "C:\\Development\\Backups\\SmartDiskManager"
+    logs: "C:\\Development\\SmartDiskManager\\Logs"
+    data: "C:\\Development\\SmartDiskManager\\Data"
+    config: "C:\\Development\\SmartDiskManager\\Config"
+    source: "C:\\Development\\SmartDiskManager\\Source"
+  
+  # 平台支持 (开发环境通常只需要当前架构)
+  platforms:
+    - name: "win-x64"
+      primary: true
+      description: "Windows x64 (开发机架构)"
+  
+  # 部署前检查 (最小化检查)
+  pre_deployment:
+    checks:
+      - name: "disk_space"
+        type: "powershell"
+        script: |
+          $freeSpace = (Get-WmiObject -Class Win32_LogicalDisk -Filter "DeviceID='C:'").FreeSpace / 1GB
+          if ($freeSpace -lt 1) {
+            throw "磁盘空间不足：需要至少1GB可用空间"
+          }
+        required: true
+
+# 服务配置 (开发环境一般不运行为服务)
+service:
+  name: "SmartDiskManagerDevService"
+  display_name: "智能磁盘管家开发服务"
+  description: "智能磁盘管家开发环境服务（可选）"
+  
+  # 服务启动配置
+  startup_type: "manual"
+  delayed_start: false
+  failure_actions:
+    - action: "none"
+      delay: 0
+  
+  # 服务账户
+  service_account:
+    type: "LocalSystem"
+
+# 数据库配置
+database:
+  type: "sqlite"
+  connection_string: "Data Source=${DEPLOYMENT_PATH}\\Data\\smartdisk-dev.db;Version=3;"
+  backup:
+    enabled: false  # 开发环境不需要自动备份
+    interval: "manual"
+    retention_days: 1
+    compression: false
+  
+  # 数据库维护
+  maintenance:
+    vacuum_enabled: false  # 开发环境跳过维护
+    integrity_check: false
+
+# 日志配置 (最详细的日志)
+logging:
+  level: "Trace"  # 最详细的日志级别
+  
+  # 文件日志
+  file:
+    enabled: true
+    path: "${DEPLOYMENT_PATH}\\Logs\\app-dev-.txt"
+    rolling_interval: "Hour"  # 按小时滚动，便于调试
+    retention_files: 24   # 保留24小时
+    file_size_limit: 104857600  # 100MB，更大的日志文件
+    
+  # 控制台日志
+  console:
+    enabled: true
+    level: "Debug"
+    
+  # Windows事件日志
+  event_log:
+    enabled: false  # 开发环境通常不需要
+    
+  # 性能计数器日志
+  performance:
+    enabled: false  # 开发环境关闭以减少开销
+
+# 监控配置 (基础监控)
+monitoring:
+  health_check:
+    enabled: true
+    endpoint: "/health"
+    interval: 60  # 1分钟
+    timeout: 10
+    
+  # 性能指标
+  metrics:
+    enabled: true
+    collection_interval: 60
+    
+    # CPU监控 (宽松的阈值)
+    cpu:
+      threshold_warning: 80   # %
+      threshold_critical: 95  # %
+      
+    # 内存监控  
+    memory:
+      threshold_warning: 1024  # MB
+      threshold_critical: 2048 # MB
+      
+    # 磁盘监控
+    disk:
+      free_space_warning: 2   # GB
+      free_space_critical: 1  # GB
+      
+  # 告警配置
+  alerts:
+    enabled: false  # 开发环境通常不需要告警
+
+# 安全配置 (开发友好)
+security:
+  # 代码签名验证
+  code_signing:
+    verify: false  # 开发环境使用未签名的构建
+    
+  # 防病毒排除
+  antivirus_exclusions:
+    files:
+      - "${DEPLOYMENT_PATH}\\SmartDiskManager.exe"
+      - "${DEPLOYMENT_PATH}\\SmartDiskManager.pdb"
+    folders:
+      - "${DEPLOYMENT_PATH}"
+      - "${DEPLOYMENT_PATH}\\Source"
+    processes:
+      - "SmartDiskManager.exe"
+      - "dotnet.exe"
+      
+  # Windows Defender排除
+  defender_exclusions:
+    enabled: true
+    auto_configure: true
+
+# 网络配置 (开发友好)
+network:
+  # HTTP监听配置
+  http:
+    enabled: true
+    port: 5000  # 开发端口
+    bind_address: "localhost"
+    
+  # HTTPS配置 (开发SSL)
+  https:
+    enabled: true
+    port: 5001
+    certificate_path: ""  # 使用开发证书
+    
+  # 热重载支持
+  hot_reload:
+    enabled: true
+    watch_paths:
+      - "${DEPLOYMENT_PATH}\\Source"
+      - "${DEPLOYMENT_PATH}\\Config"
+    
+  # 防火墙规则
+  firewall:
+    enabled: false  # 开发环境通常不需要防火墙规则
+
+# 备份配置 (最小化)
+backup:
+  # 应用程序备份
+  application:
+    enabled: false  # 开发环境依赖源码管理
+    
+  # 配置备份
+  configuration:
+    enabled: true
+    schedule: "manual"  # 手动备份
+    retention_days: 7
+    
+  # 备份验证
+  verification:
+    enabled: false
+
+# 更新配置 (开发环境特殊配置)
+updates:
+  # 自动更新
+  auto_update:
+    enabled: false  # 开发环境手动控制版本
+    
+  # 源码同步
+  source_sync:
+    enabled: true
+    repository: "git"
+    auto_pull: false  # 手动拉取代码
+    
+  # 回滚配置
+  rollback:
+    enabled: true
+    backup_before_update: false  # 依赖Git历史
+
+# 性能优化 (开发友好配置)
+performance:
+  # 启动优化
+  startup:
+    priority: "normal"
+    affinity: "auto"
+    
+  # 内存优化 (允许更多内存用于调试)
+  memory:
+    working_set_limit: 0  # 不限制内存
+    garbage_collection: "workstation"  # 适合开发环境
+    
+  # 磁盘I/O优化
+  disk_io:
+    priority: "normal"
+    
+  # 网络优化
+  network:
+    connection_limit: 10
+    timeout: 60  # 更长的超时适合调试
+
+# 环境变量
+environment_variables:
+  ASPNETCORE_ENVIRONMENT: "Development"
+  DOTNET_ENVIRONMENT: "Development"
+  SMARTDISK_ENVIRONMENT: "Development"
+  SMARTDISK_CONFIG_PATH: "${DEPLOYMENT_PATH}\\Config"
+  SMARTDISK_DATA_PATH: "${DEPLOYMENT_PATH}\\Data"
+  SMARTDISK_LOG_PATH: "${DEPLOYMENT_PATH}\\Logs"
+  SMARTDISK_SOURCE_PATH: "${DEPLOYMENT_PATH}\\Source"
+  SMARTDISK_ENABLE_DEBUG: "true"
+  SMARTDISK_ENABLE_HOT_RELOAD: "true"
+  ASPNETCORE_URLS: "http://localhost:5000;https://localhost:5001"
+  # 开发工具集成
+  DOTNET_WATCH_RESTART_ON_RUDE_EDIT: "true"
+  DOTNET_USE_POLLING_FILE_WATCHER: "true"
+
+# 部署后验证 (快速验证)
+post_deployment:
+  verification:
+    enabled: true
+    tests:
+      - name: "process_start"
+        type: "powershell"
+        script: |
+          Start-Sleep -Seconds 3
+          $process = Get-Process -Name "SmartDiskManager" -ErrorAction SilentlyContinue
+          if (!$process) {
+            Write-Warning "应用程序进程未找到，这在开发环境是正常的"
+          } else {
+            Write-Host "应用程序进程验证通过"
+          }
+        timeout: 10
+        
+      - name: "development_endpoints"
+        type: "powershell" 
+        script: |
+          try {
+            $response = Invoke-WebRequest -Uri "http://localhost:5000" -TimeoutSec 5 -ErrorAction Stop
+            Write-Host "开发HTTP端点验证通过"
+          } catch {
+            Write-Warning "开发HTTP端点不可用，可能是正常的：$($_.Exception.Message)"
+          }
+        timeout: 10
+        
+  # smoke tests (基本功能验证)
+  smoke_tests:
+    enabled: false  # 开发环境依赖单元测试和集成测试
+
+# 开发工具配置
+development_tools:
+  # 调试器支持
+  debugger:
+    enabled: true
+    remote_debugging: true
+    ports:
+      - 4024  # Visual Studio 远程调试端口
+      
+  # 性能分析
+  profiler:
+    enabled: true
+    tools:
+      - "dotnet-trace"
+      - "dotnet-dump"
+      - "dotnet-counters"
+      
+  # 代码覆盖率
+  code_coverage:
+    enabled: true
+    output_path: "${DEPLOYMENT_PATH}\\Coverage"
+    
+  # 静态分析
+  static_analysis:
+    enabled: true
+    tools:
+      - "roslyn-analyzers"
+      - "sonarqube"
+    
+  # 文档生成
+  documentation:
+    enabled: true
+    auto_generate: true
+    output_path: "${DEPLOYMENT_PATH}\\Docs"
+
+# 测试配置
+testing:
+  # 单元测试
+  unit_tests:
+    enabled: true
+    auto_run: true  # 文件变化时自动运行
+    framework: "xunit"
+    
+  # 集成测试
+  integration_tests:
+    enabled: true
+    auto_run: false  # 手动触发
+    test_database: "smartdisk-test.db"
+    
+  # UI测试
+  ui_tests:
+    enabled: false  # 开发环境通常不自动运行UI测试
+    
+  # 性能测试
+  performance_tests:
+    enabled: false  # 按需运行
+
+# 故障恢复 (开发环境简化)
+disaster_recovery:
+  # 自动故障检测
+  failure_detection:
+    enabled: false  # 开发环境手动处理故障
+    
+  # 自动恢复动作
+  recovery_actions: []
+
+# 开发环境特定配置
+development_specific:
+  # 文件监控
+  file_watching:
+    enabled: true
+    paths:
+      - "${DEPLOYMENT_PATH}\\Source\\**\\*.cs"
+      - "${DEPLOYMENT_PATH}\\Source\\**\\*.xaml"
+      - "${DEPLOYMENT_PATH}\\Config\\**\\*.json"
+    actions:
+      - "rebuild"
+      - "restart"
+      
+  # 实时重载
+  live_reload:
+    enabled: true
+    browser_sync: true
+    
+  # Mock服务
+  mock_services:
+    enabled: true
+    endpoints:
+      - name: "external_api"
+        url: "http://localhost:3000/mock-api"
+        
+  # 数据库种子数据
+  database_seeding:
+    enabled: true
+    auto_seed: true
+    seed_files:
+      - "development-seed.sql"
+      - "test-data.json"
+      
+  # 外部工具集成
+  external_tools:
+    - name: "postman"
+      collection_path: "${DEPLOYMENT_PATH}\\Tests\\Postman\\collection.json"
+    - name: "swagger"
+      endpoint: "http://localhost:5000/swagger"
+    - name: "seq"
+      endpoint: "http://localhost:5341"  # 结构化日志查看器

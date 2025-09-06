@@ -1,0 +1,946 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智能磁盘管家 - 原型图</title>
+    <style>
+        /* CSS变量定义 */
+        :root {
+            /* 基础颜色 */
+            --color-white: #FFFFFF;
+            --color-background: #F8F9FA;
+            --color-surface: #F1F3F4;
+            
+            /* 中性灰色 */
+            --color-text-primary: #343A40;
+            --color-text-secondary: #6C757D;
+            --color-text-tertiary: #ADB5BD;
+            --color-border: #E9ECEF;
+            --color-border-light: #F1F3F4;
+            
+            /* 品牌色彩 */
+            --color-primary: #0078D4;
+            --color-primary-hover: #106EBE;
+            --color-primary-light: #E3F2FD;
+            
+            /* 功能色彩 */
+            --color-success: #107C10;
+            --color-success-light: #F1F8E9;
+            --color-warning: #FFB900;
+            --color-warning-light: #FFF8E1;
+            --color-danger: #D13438;
+            --color-danger-light: #FFEBEE;
+            
+            /* 图表色彩 */
+            --color-chart-1: #4CAF50;
+            --color-chart-2: #2196F3;
+            --color-chart-3: #FF9800;
+            --color-chart-4: #9C27B0;
+            --color-chart-5: #F44336;
+            
+            /* 字体系统 */
+            --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            --font-size-h1: 24px;
+            --font-size-h2: 20px;
+            --font-size-h3: 16px;
+            --font-size-body: 14px;
+            --font-size-caption: 12px;
+            --font-size-button: 14px;
+            
+            /* 间距系统 */
+            --spacing-xs: 4px;
+            --spacing-sm: 8px;
+            --spacing-md: 16px;
+            --spacing-lg: 24px;
+            --spacing-xl: 32px;
+            --spacing-xxl: 48px;
+            
+            /* 圆角系统 */
+            --border-radius-sm: 4px;
+            --border-radius-md: 8px;
+            --border-radius-lg: 12px;
+            --border-radius-xl: 16px;
+            
+            /* 阴影系统 */
+            --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+            --shadow-md: 0 4px 6px rgba(0, 0, 0, 0.07);
+            --shadow-lg: 0 10px 15px rgba(0, 0, 0, 0.1);
+        }
+        
+        /* 重置样式 */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: var(--font-family);
+            font-size: var(--font-size-body);
+            color: var(--color-text-primary);
+            background: var(--color-background);
+            overflow: hidden;
+        }
+        
+        /* 应用布局 */
+        .app-container {
+            display: grid;
+            grid-template-columns: 240px 1fr 300px;
+            grid-template-rows: 48px 1fr 32px;
+            height: 100vh;
+            background: var(--color-background);
+        }
+        
+        /* 头部 */
+        .app-header {
+            grid-column: 1 / -1;
+            background: var(--color-white);
+            border-bottom: 1px solid var(--color-border);
+            display: flex;
+            align-items: center;
+            padding: 0 var(--spacing-md);
+            gap: var(--spacing-md);
+        }
+        
+        .app-logo {
+            display: flex;
+            align-items: center;
+            gap: var(--spacing-sm);
+            font-weight: 500;
+            color: var(--color-primary);
+        }
+        
+        .logo-icon {
+            width: 24px;
+            height: 24px;
+            background: var(--color-primary);
+            border-radius: var(--border-radius-sm);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 12px;
+            font-weight: bold;
+        }
+        
+        .header-controls {
+            margin-left: auto;
+            display: flex;
+            gap: var(--spacing-sm);
+        }
+        
+        .header-btn {
+            background: none;
+            border: none;
+            padding: var(--spacing-sm);
+            border-radius: var(--border-radius-sm);
+            color: var(--color-text-secondary);
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        
+        .header-btn:hover {
+            background: var(--color-background);
+            color: var(--color-text-primary);
+        }
+        
+        /* 侧边栏 */
+        .app-sidebar {
+            background: var(--color-white);
+            border-right: 1px solid var(--color-border);
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+        }
+        
+        /* 磁盘选择器 */
+        .disk-selector {
+            padding: var(--spacing-lg);
+            border-bottom: 1px solid var(--color-border-light);
+        }
+        
+        .disk-selector h3 {
+            font-size: var(--font-size-h3);
+            margin-bottom: var(--spacing-md);
+            color: var(--color-text-primary);
+        }
+        
+        .disk-item {
+            display: flex;
+            align-items: center;
+            gap: var(--spacing-md);
+            padding: var(--spacing-md);
+            border-radius: var(--border-radius-md);
+            cursor: pointer;
+            transition: all 0.15s ease;
+            margin-bottom: var(--spacing-xs);
+        }
+        
+        .disk-item:hover {
+            background: var(--color-background);
+        }
+        
+        .disk-item.is-selected {
+            background: var(--color-primary-light);
+            color: var(--color-primary);
+        }
+        
+        .disk-icon {
+            width: 24px;
+            height: 24px;
+            background: var(--color-primary);
+            border-radius: var(--border-radius-sm);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 10px;
+            font-weight: bold;
+        }
+        
+        .disk-info {
+            flex: 1;
+            min-width: 0;
+        }
+        
+        .disk-name {
+            font-weight: 500;
+            font-size: var(--font-size-body);
+            margin-bottom: 2px;
+        }
+        
+        .disk-usage {
+            font-size: var(--font-size-caption);
+            color: var(--color-text-tertiary);
+        }
+        
+        .disk-progress {
+            width: 100%;
+            height: 4px;
+            background: var(--color-background);
+            border-radius: 2px;
+            margin-top: 4px;
+            overflow: hidden;
+        }
+        
+        .disk-progress-bar {
+            height: 100%;
+            background: var(--color-primary);
+            border-radius: 2px;
+            transition: width 0.3s ease;
+        }
+        
+        /* 导航菜单 */
+        .nav-menu {
+            list-style: none;
+            padding: var(--spacing-md) 0;
+            flex: 1;
+        }
+        
+        .nav-item {
+            margin-bottom: 2px;
+        }
+        
+        .nav-link {
+            display: flex;
+            align-items: center;
+            gap: var(--spacing-md);
+            padding: 12px var(--spacing-lg);
+            color: var(--color-text-secondary);
+            text-decoration: none;
+            border-radius: var(--border-radius-md);
+            margin: 0 var(--spacing-md);
+            transition: all 0.15s ease;
+            font-size: var(--font-size-body);
+        }
+        
+        .nav-link:hover {
+            background: var(--color-background);
+            color: var(--color-text-primary);
+        }
+        
+        .nav-link.is-active {
+            background: var(--color-primary-light);
+            color: var(--color-primary);
+        }
+        
+        .nav-icon {
+            width: 20px;
+            height: 20px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 16px;
+        }
+        
+        .nav-badge {
+            margin-left: auto;
+            background: var(--color-primary);
+            color: var(--color-white);
+            font-size: 11px;
+            padding: 2px 6px;
+            border-radius: 10px;
+            min-width: 20px;
+            text-align: center;
+        }
+        
+        /* 主内容区 */
+        .app-main {
+            padding: var(--spacing-lg);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            gap: var(--spacing-lg);
+        }
+        
+        /* 扫描控制面板 */
+        .scan-controls {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: var(--color-white);
+            padding: var(--spacing-lg);
+            border-radius: var(--border-radius-lg);
+            box-shadow: var(--shadow-sm);
+        }
+        
+        .scan-info h2 {
+            font-size: var(--font-size-h2);
+            margin-bottom: var(--spacing-xs);
+        }
+        
+        .scan-status {
+            font-size: var(--font-size-caption);
+            color: var(--color-text-secondary);
+        }
+        
+        .scan-actions {
+            display: flex;
+            gap: var(--spacing-md);
+        }
+        
+        /* 按钮组件 */
+        .btn-primary {
+            background: var(--color-primary);
+            color: var(--color-white);
+            border: none;
+            padding: 10px 20px;
+            border-radius: var(--border-radius-md);
+            font-size: var(--font-size-button);
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            display: inline-flex;
+            align-items: center;
+            gap: var(--spacing-sm);
+        }
+        
+        .btn-primary:hover {
+            background: var(--color-primary-hover);
+            transform: translateY(-1px);
+            box-shadow: var(--shadow-md);
+        }
+        
+        .btn-secondary {
+            background: var(--color-white);
+            color: var(--color-primary);
+            border: 1px solid var(--color-border);
+            padding: 10px 20px;
+            border-radius: var(--border-radius-md);
+            font-size: var(--font-size-button);
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        
+        .btn-secondary:hover {
+            border-color: var(--color-primary);
+            color: var(--color-primary-hover);
+            box-shadow: var(--shadow-sm);
+        }
+        
+        /* 可视化区域 */
+        .visualization-area {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: var(--spacing-lg);
+            flex: 1;
+        }
+        
+        .chart-container {
+            background: var(--color-white);
+            border-radius: var(--border-radius-lg);
+            padding: var(--spacing-lg);
+            box-shadow: var(--shadow-sm);
+            display: flex;
+            flex-direction: column;
+        }
+        
+        .chart-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: var(--spacing-lg);
+        }
+        
+        .chart-title {
+            font-size: var(--font-size-h3);
+            font-weight: 500;
+        }
+        
+        .chart-controls {
+            display: flex;
+            gap: var(--spacing-sm);
+        }
+        
+        .chart-toggle {
+            background: none;
+            border: 1px solid var(--color-border);
+            padding: var(--spacing-xs) var(--spacing-sm);
+            border-radius: var(--border-radius-sm);
+            font-size: var(--font-size-caption);
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        
+        .chart-toggle.active {
+            background: var(--color-primary);
+            color: white;
+            border-color: var(--color-primary);
+        }
+        
+        /* 饼图样式 */
+        .pie-chart {
+            position: relative;
+            width: 200px;
+            height: 200px;
+            margin: 0 auto var(--spacing-md);
+        }
+        
+        .pie-chart svg {
+            width: 100%;
+            height: 100%;
+            transform: rotate(-90deg);
+        }
+        
+        .pie-slice {
+            stroke: var(--color-white);
+            stroke-width: 2;
+            transition: all 0.2s ease;
+            cursor: pointer;
+        }
+        
+        .pie-slice:hover {
+            filter: brightness(1.1);
+        }
+        
+        /* 图例 */
+        .chart-legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: var(--spacing-md);
+            justify-content: center;
+        }
+        
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: var(--spacing-sm);
+            font-size: var(--font-size-caption);
+        }
+        
+        .legend-color {
+            width: 12px;
+            height: 12px;
+            border-radius: 2px;
+        }
+        
+        /* 树形图样式 */
+        .tree-map {
+            flex: 1;
+            border: 1px solid var(--color-border);
+            border-radius: var(--border-radius-md);
+            overflow: hidden;
+            position: relative;
+            min-height: 200px;
+            background: #f5f5f5;
+        }
+        
+        .tree-node {
+            position: absolute;
+            border: 1px solid rgba(255, 255, 255, 0.5);
+            cursor: pointer;
+            transition: all 0.2s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: var(--font-size-caption);
+            color: var(--color-white);
+            text-align: center;
+            padding: 4px;
+            font-weight: 500;
+        }
+        
+        .tree-node:hover {
+            border-color: var(--color-white);
+            border-width: 2px;
+            z-index: 1;
+        }
+        
+        /* 右侧建议面板 */
+        .app-aside {
+            background: var(--color-white);
+            border-left: 1px solid var(--color-border);
+            padding: var(--spacing-lg);
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: var(--spacing-lg);
+        }
+        
+        .suggestions-panel h3 {
+            font-size: var(--font-size-h3);
+            margin-bottom: var(--spacing-md);
+            color: var(--color-text-primary);
+        }
+        
+        .suggestion-card {
+            background: var(--color-background);
+            border-radius: var(--border-radius-md);
+            padding: var(--spacing-md);
+            margin-bottom: var(--spacing-md);
+            border-left: 4px solid var(--color-primary);
+        }
+        
+        .suggestion-title {
+            font-weight: 500;
+            margin-bottom: var(--spacing-xs);
+            color: var(--color-text-primary);
+        }
+        
+        .suggestion-desc {
+            font-size: var(--font-size-caption);
+            color: var(--color-text-secondary);
+            margin-bottom: var(--spacing-sm);
+        }
+        
+        .suggestion-action {
+            background: var(--color-primary);
+            color: white;
+            border: none;
+            padding: var(--spacing-xs) var(--spacing-md);
+            border-radius: var(--border-radius-sm);
+            font-size: var(--font-size-caption);
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        
+        .suggestion-action:hover {
+            background: var(--color-primary-hover);
+        }
+        
+        /* 大文件列表 */
+        .large-files {
+            flex: 1;
+        }
+        
+        .file-list {
+            max-height: 300px;
+            overflow-y: auto;
+        }
+        
+        .file-item {
+            display: flex;
+            align-items: center;
+            gap: var(--spacing-md);
+            padding: var(--spacing-md);
+            border-bottom: 1px solid var(--color-border-light);
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        
+        .file-item:hover {
+            background: var(--color-background);
+        }
+        
+        .file-icon {
+            width: 32px;
+            height: 32px;
+            background: var(--color-chart-3);
+            border-radius: var(--border-radius-sm);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 14px;
+        }
+        
+        .file-info {
+            flex: 1;
+            min-width: 0;
+        }
+        
+        .file-name {
+            font-size: var(--font-size-body);
+            color: var(--color-text-primary);
+            margin-bottom: 2px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        
+        .file-path {
+            font-size: var(--font-size-caption);
+            color: var(--color-text-tertiary);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        
+        .file-size {
+            font-size: var(--font-size-body);
+            font-weight: 500;
+            color: var(--color-chart-3);
+        }
+        
+        /* 底部状态栏 */
+        .app-footer {
+            grid-column: 1 / -1;
+            background: var(--color-surface);
+            border-top: 1px solid var(--color-border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 var(--spacing-md);
+            font-size: var(--font-size-caption);
+            color: var(--color-text-secondary);
+        }
+        
+        .status-left {
+            display: flex;
+            gap: var(--spacing-lg);
+        }
+        
+        .status-right {
+            display: flex;
+            gap: var(--spacing-lg);
+        }
+        
+        /* 进度条 */
+        .progress {
+            width: 150px;
+            height: 4px;
+            background: var(--color-background);
+            border-radius: 2px;
+            overflow: hidden;
+            margin: 0 var(--spacing-md);
+        }
+        
+        .progress-bar {
+            height: 100%;
+            background: var(--color-primary);
+            border-radius: 2px;
+            transition: width 0.3s ease;
+            width: 65%;
+        }
+        
+        /* 响应式 */
+        @media (max-width: 1200px) {
+            .app-container {
+                grid-template-columns: 200px 1fr 280px;
+            }
+        }
+        
+        @media (max-width: 1024px) {
+            .app-container {
+                grid-template-columns: 180px 1fr;
+            }
+            
+            .app-aside {
+                display: none;
+            }
+            
+            .visualization-area {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="app-container">
+        <!-- 头部 -->
+        <header class="app-header">
+            <div class="app-logo">
+                <div class="logo-icon">💾</div>
+                <span>智能磁盘管家</span>
+            </div>
+            <div class="header-controls">
+                <button class="header-btn" title="设置">⚙️</button>
+                <button class="header-btn" title="帮助">❓</button>
+                <button class="header-btn" title="最小化">━</button>
+                <button class="header-btn" title="关闭">✕</button>
+            </div>
+        </header>
+
+        <!-- 左侧边栏 -->
+        <aside class="app-sidebar">
+            <!-- 磁盘选择器 -->
+            <div class="disk-selector">
+                <h3>选择磁盘</h3>
+                <div class="disk-item is-selected">
+                    <div class="disk-icon">C</div>
+                    <div class="disk-info">
+                        <div class="disk-name">C: 系统盘</div>
+                        <div class="disk-usage">已用 180GB / 总计 250GB</div>
+                        <div class="disk-progress">
+                            <div class="disk-progress-bar" style="width: 72%"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="disk-item">
+                    <div class="disk-icon" style="background: var(--color-chart-2)">D</div>
+                    <div class="disk-info">
+                        <div class="disk-name">D: 数据盘</div>
+                        <div class="disk-usage">已用 450GB / 总计 1TB</div>
+                        <div class="disk-progress">
+                            <div class="disk-progress-bar" style="width: 45%; background: var(--color-chart-2)"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 导航菜单 -->
+            <nav class="nav-menu">
+                <div class="nav-item">
+                    <a href="#" class="nav-link is-active">
+                        <span class="nav-icon">🔍</span>
+                        <span>磁盘分析</span>
+                    </a>
+                </div>
+                <div class="nav-item">
+                    <a href="#" class="nav-link">
+                        <span class="nav-icon">📁</span>
+                        <span>大文件</span>
+                        <span class="nav-badge">234</span>
+                    </a>
+                </div>
+                <div class="nav-item">
+                    <a href="#" class="nav-link">
+                        <span class="nav-icon">🗑️</span>
+                        <span>临时文件</span>
+                        <span class="nav-badge">89</span>
+                    </a>
+                </div>
+                <div class="nav-item">
+                    <a href="#" class="nav-link">
+                        <span class="nav-icon">🎬</span>
+                        <span>媒体文件</span>
+                    </a>
+                </div>
+                <div class="nav-item">
+                    <a href="#" class="nav-link">
+                        <span class="nav-icon">📄</span>
+                        <span>重复文件</span>
+                        <span class="nav-badge">45</span>
+                    </a>
+                </div>
+                <div class="nav-item">
+                    <a href="#" class="nav-link">
+                        <span class="nav-icon">📊</span>
+                        <span>统计报告</span>
+                    </a>
+                </div>
+                <div class="nav-item">
+                    <a href="#" class="nav-link">
+                        <span class="nav-icon">📜</span>
+                        <span>操作历史</span>
+                    </a>
+                </div>
+            </nav>
+        </aside>
+
+        <!-- 主内容区 -->
+        <main class="app-main">
+            <!-- 扫描控制面板 -->
+            <div class="scan-controls">
+                <div class="scan-info">
+                    <h2>磁盘 C: 分析</h2>
+                    <div class="scan-status">最后扫描：2024-01-15 14:30 • 发现 45,234 个文件</div>
+                </div>
+                <div class="scan-actions">
+                    <button class="btn-secondary">停止扫描</button>
+                    <button class="btn-primary">
+                        <span>🔄</span>
+                        重新扫描
+                    </button>
+                </div>
+            </div>
+
+            <!-- 可视化区域 -->
+            <div class="visualization-area">
+                <!-- 饼图 -->
+                <div class="chart-container">
+                    <div class="chart-header">
+                        <h3 class="chart-title">空间占用分析</h3>
+                        <div class="chart-controls">
+                            <button class="chart-toggle active">饼图</button>
+                            <button class="chart-toggle">环图</button>
+                        </div>
+                    </div>
+                    <div class="pie-chart">
+                        <svg viewBox="0 0 200 200">
+                            <circle cx="100" cy="100" r="80" fill="none" stroke="var(--color-chart-1)" stroke-width="40" 
+                                stroke-dasharray="125.6 314.16" class="pie-slice"></circle>
+                            <circle cx="100" cy="100" r="80" fill="none" stroke="var(--color-chart-2)" stroke-width="40" 
+                                stroke-dasharray="94.2 314.16" stroke-dashoffset="-125.6" class="pie-slice"></circle>
+                            <circle cx="100" cy="100" r="80" fill="none" stroke="var(--color-chart-3)" stroke-width="40" 
+                                stroke-dasharray="62.8 314.16" stroke-dashoffset="-219.8" class="pie-slice"></circle>
+                            <circle cx="100" cy="100" r="80" fill="none" stroke="var(--color-chart-4)" stroke-width="40" 
+                                stroke-dasharray="31.4 314.16" stroke-dashoffset="-282.6" class="pie-slice"></circle>
+                        </svg>
+                    </div>
+                    <div class="chart-legend">
+                        <div class="legend-item">
+                            <div class="legend-color" style="background: var(--color-chart-1)"></div>
+                            <span>系统文件 (68GB)</span>
+                        </div>
+                        <div class="legend-item">
+                            <div class="legend-color" style="background: var(--color-chart-2)"></div>
+                            <span>用户文档 (45GB)</span>
+                        </div>
+                        <div class="legend-item">
+                            <div class="legend-color" style="background: var(--color-chart-3)"></div>
+                            <span>媒体文件 (32GB)</span>
+                        </div>
+                        <div class="legend-item">
+                            <div class="legend-color" style="background: var(--color-chart-4)"></div>
+                            <span>临时文件 (12GB)</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 树形图 -->
+                <div class="chart-container">
+                    <div class="chart-header">
+                        <h3 class="chart-title">文件夹层级</h3>
+                        <div class="chart-controls">
+                            <button class="chart-toggle active">树形图</button>
+                            <button class="chart-toggle">列表</button>
+                        </div>
+                    </div>
+                    <div class="tree-map">
+                        <!-- 模拟树形图节点 -->
+                        <div class="tree-node" style="left: 0; top: 0; width: 45%; height: 60%; background: var(--color-chart-1)">
+                            Windows<br>68GB
+                        </div>
+                        <div class="tree-node" style="left: 47%; top: 0; width: 25%; height: 60%; background: var(--color-chart-2)">
+                            Users<br>30GB
+                        </div>
+                        <div class="tree-node" style="left: 74%; top: 0; width: 26%; height: 60%; background: var(--color-chart-3)">
+                            Program Files<br>25GB
+                        </div>
+                        <div class="tree-node" style="left: 0; top: 62%; width: 30%; height: 38%; background: var(--color-chart-4)">
+                            Videos<br>15GB
+                        </div>
+                        <div class="tree-node" style="left: 32%; top: 62%; width: 25%; height: 38%; background: var(--color-chart-5)">
+                            Temp<br>12GB
+                        </div>
+                        <div class="tree-node" style="left: 59%; top: 62%; width: 20%; height: 38%; background: var(--color-chart-1)">
+                            Downloads<br>8GB
+                        </div>
+                        <div class="tree-node" style="left: 81%; top: 62%; width: 19%; height: 38%; background: var(--color-chart-2)">
+                            其他<br>6GB
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+
+        <!-- 右侧建议面板 -->
+        <aside class="app-aside">
+            <!-- 智能建议 -->
+            <div class="suggestions-panel">
+                <h3>💡 智能建议</h3>
+                <div class="suggestion-card">
+                    <div class="suggestion-title">清理临时文件</div>
+                    <div class="suggestion-desc">发现 12GB 临时文件可安全清理</div>
+                    <button class="suggestion-action">立即清理</button>
+                </div>
+                <div class="suggestion-card" style="border-left-color: var(--color-warning)">
+                    <div class="suggestion-title">大文件检查</div>
+                    <div class="suggestion-desc">检测到 15 个超过 1GB 的大文件</div>
+                    <button class="suggestion-action" style="background: var(--color-warning)">查看详情</button>
+                </div>
+                <div class="suggestion-card" style="border-left-color: var(--color-success)">
+                    <div class="suggestion-title">重复文件</div>
+                    <div class="suggestion-desc">找到 89 个重复文件，可释放 3.2GB</div>
+                    <button class="suggestion-action" style="background: var(--color-success)">处理重复</button>
+                </div>
+            </div>
+
+            <!-- 大文件TOP10 -->
+            <div class="large-files">
+                <h3>📊 大文件 TOP10</h3>
+                <div class="file-list">
+                    <div class="file-item">
+                        <div class="file-icon">🎬</div>
+                        <div class="file-info">
+                            <div class="file-name">movie_2023.mp4</div>
+                            <div class="file-path">C:\Users\Videos\</div>
+                        </div>
+                        <div class="file-size">4.2GB</div>
+                    </div>
+                    <div class="file-item">
+                        <div class="file-icon">💾</div>
+                        <div class="file-info">
+                            <div class="file-name">backup.7z</div>
+                            <div class="file-path">C:\Users\Documents\</div>
+                        </div>
+                        <div class="file-size">3.8GB</div>
+                    </div>
+                    <div class="file-item">
+                        <div class="file-icon">🎮</div>
+                        <div class="file-info">
+                            <div class="file-name">game_data.pak</div>
+                            <div class="file-path">C:\Program Files\Game\</div>
+                        </div>
+                        <div class="file-size">2.1GB</div>
+                    </div>
+                    <div class="file-item">
+                        <div class="file-icon">📷</div>
+                        <div class="file-info">
+                            <div class="file-name">photos_2023.zip</div>
+                            <div class="file-path">C:\Users\Pictures\</div>
+                        </div>
+                        <div class="file-size">1.9GB</div>
+                    </div>
+                    <div class="file-item">
+                        <div class="file-icon">📊</div>
+                        <div class="file-info">
+                            <div class="file-name">database.mdf</div>
+                            <div class="file-path">C:\Program Files\SQL\</div>
+                        </div>
+                        <div class="file-size">1.5GB</div>
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- 底部状态栏 -->
+        <footer class="app-footer">
+            <div class="status-left">
+                <span>已扫描: 45,234 个文件</span>
+                <span>可释放空间: 18.3GB</span>
+                <div class="progress">
+                    <div class="progress-bar"></div>
+                </div>
+            </div>
+            <div class="status-right">
+                <span>扫描用时: 23秒</span>
+                <span>内存占用: 156MB</span>
+            </div>
+        </footer>
+    </div>
+</body>
+</html>

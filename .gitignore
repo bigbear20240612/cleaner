@@ -1,0 +1,92 @@
+# ============================================================================
+# 智能磁盘管家 .gitignore 配置
+# ============================================================================
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Build results
+[Dd]ebug/
+[Dd]ebugPublic/
+[Rr]elease/
+[Rr]eleases/
+x64/
+x86/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+
+# Publish
+publish/
+artifacts/
+*.zip
+*.exe
+*.msi
+
+# NuGet
+packages/
+*.nupkg
+*.snupkg
+
+# Test results
+[Tt]est[Rr]esult*/
+[Bb]uild[Ll]og.*
+*.coverage
+*.coveragexml
+
+# Logs and databases
+*.log
+*.db
+*.sqlite
+*.db-shm
+*.db-wal
+
+# User-specific files
+*.user
+*.rsuser
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Certificates and keys
+certificates/
+*.pfx
+*.p12
+*.key
+
+# Backup and temp files
+Backup*/
+*.tmp
+*~
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Reports and monitoring
+Reports/
+PerformanceReports/
+IntegrationTestReports/
+VerificationReports/
+Monitoring/
+
+# Local configuration
+appsettings.local.json
+appsettings.*.local.json
+
+# Deployment specific
+config.local.json
+secrets.json

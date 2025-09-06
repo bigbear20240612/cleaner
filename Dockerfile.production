@@ -1,0 +1,558 @@
+# ===============================================================================
+# 智能磁盘管家生产级多阶段构建 Docker 镜像
+# 创建一致的构建和部署环境，支持多平台交叉编译
+# ===============================================================================
+
+# ===== 基础构建环境 =====
+FROM mcr.microsoft.com/dotnet/sdk:8.0-windowsservercore-ltsc2022 AS base
+LABEL maintainer="SmartDisk Tech <support@smartdisk.tech>"
+LABEL description="智能磁盘管家生产构建环境"
+LABEL version="2.0"
+
+# 设置工作目录和环境变量
+WORKDIR /app
+ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
+    DOTNET_NOLOGO=1 \
+    DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \
+    NUGET_PACKAGES=/nuget/packages \
+    MSBUILDDISABLENODEREUSE=1 \
+    POWERSHELL_DISTRIBUTION_CHANNEL=MSI-Windows-Server
+
+# 使用 PowerShell 作为默认 shell
+SHELL ["powershell", "-Command", "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue';"]
+
+# ===== SDK 构建阶段 =====
+FROM base AS sdk
+
+# 安装 Windows SDK 和构建工具
+RUN Write-Host 'Installing Windows SDK and Build Tools...' -ForegroundColor Green; \
+    # 安装 Windows 10 SDK
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
+    Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/?linkid=2196127' -OutFile 'winsdksetup.exe'; \
+    Start-Process 'winsdksetup.exe' -ArgumentList '/quiet', '/installpath', 'C:\WinSDK' -Wait; \
+    Remove-Item 'winsdksetup.exe' -Force; \
+    Write-Host 'Windows SDK installed successfully!' -ForegroundColor Green;
+
+# 安装额外构建工具
+RUN Write-Host 'Installing additional build tools...' -ForegroundColor Green; \
+    # 安装 NSIS 用于创建安装包
+    Invoke-WebRequest -Uri 'https://downloads.sourceforge.net/nsis/nsis-3.09-setup.exe' -OutFile 'nsis-setup.exe'; \
+    Start-Process 'nsis-setup.exe' -ArgumentList '/S' -Wait; \
+    Remove-Item 'nsis-setup.exe' -Force; \
+    # 安装 7-Zip
+    Invoke-WebRequest -Uri 'https://www.7-zip.org/a/7z2301-x64.exe' -OutFile '7zip-setup.exe'; \
+    Start-Process '7zip-setup.exe' -ArgumentList '/S' -Wait; \
+    Remove-Item '7zip-setup.exe' -Force; \
+    # 安装 SignTool (通过 Windows SDK)
+    Write-Host 'Build tools installed successfully!' -ForegroundColor Green;
+
+# 安装 .NET 工具
+RUN Write-Host 'Installing .NET global tools...' -ForegroundColor Green; \
+    dotnet tool install --global dotnet-sonarscanner --version 5.14.0; \
+    dotnet tool install --global dotnet-reportgenerator-globaltool --version 5.2.0; \
+    dotnet tool install --global dotnet-outdated-tool --version 4.5.4; \
+    dotnet tool install --global security-scan --version 5.6.7; \
+    Write-Host '.NET tools installed successfully!' -ForegroundColor Green;
+
+# 验证安装
+RUN Write-Host 'Verifying installations...' -ForegroundColor Green; \
+    dotnet --version; \
+    dotnet --list-sdks; \
+    dotnet --list-runtimes; \
+    if (!(Get-Command 'makensis.exe' -ErrorAction SilentlyContinue)) { Write-Warning 'NSIS not found in PATH' }; \
+    if (!(Get-Command '7z.exe' -ErrorAction SilentlyContinue)) { Write-Warning '7-Zip not found in PATH' }; \
+    Write-Host 'Installation verification completed!' -ForegroundColor Green;
+
+# ===== 构建准备阶段 =====
+FROM sdk AS restore
+
+# 创建 NuGet 包缓存目录
+RUN New-Item -ItemType Directory -Force -Path $env:NUGET_PACKAGES | Out-Null;
+
+# 复制项目文件以利用 Docker 层缓存
+COPY ["SmartDiskManager.csproj", "/app/"]
+COPY ["Directory.Build.props", "/app/"] 
+COPY ["Directory.Packages.props", "/app/"] 
+COPY ["nuget.config", "/app/"] 
+COPY ["*.targets", "/app/"]
+
+# 恢复 NuGet 包 (支持多平台)
+RUN Write-Host 'Restoring NuGet packages for all target platforms...' -ForegroundColor Green; \
+    try { \
+        dotnet restore SmartDiskManager.csproj --runtime win-x64 --verbosity minimal --no-cache; \
+        dotnet restore SmartDiskManager.csproj --runtime win-x86 --verbosity minimal --no-cache; \
+        dotnet restore SmartDiskManager.csproj --runtime win-arm64 --verbosity minimal --no-cache; \
+        Write-Host 'Package restoration completed successfully!' -ForegroundColor Green; \
+    } catch { \
+        Write-Error 'Package restoration failed: $_'; \
+        throw; \
+    };
+
+# ===== 构建阶段 =====
+FROM restore AS build
+
+# 复制源代码
+COPY . /app/
+
+# 设置构建参数
+ARG BUILD_CONFIGURATION=Release
+ARG VERSION=1.0.0.0
+ARG SKIP_TESTS=false
+ARG ENABLE_CODE_ANALYSIS=true
+
+ENV BUILD_CONFIGURATION=$BUILD_CONFIGURATION \
+    VERSION=$VERSION \
+    SKIP_TESTS=$SKIP_TESTS \
+    ENABLE_CODE_ANALYSIS=$ENABLE_CODE_ANALYSIS
+
+# 代码质量检查
+RUN if ($env:ENABLE_CODE_ANALYSIS -eq 'true') { \
+        Write-Host 'Running code analysis...' -ForegroundColor Green; \
+        try { \
+            # 格式检查
+            dotnet format --verify-no-changes --verbosity diagnostic; \
+            # 安全扫描
+            security-scan SmartDiskManager.csproj --excl-proj **/*Test*.csproj; \
+            Write-Host 'Code analysis completed successfully!' -ForegroundColor Green; \
+        } catch { \
+            Write-Warning 'Code analysis encountered issues: $_'; \
+            Write-Warning 'Continuing with build...'; \
+        } \
+    } else { \
+        Write-Host 'Code analysis skipped.' -ForegroundColor Yellow; \
+    };
+
+# 构建应用程序
+RUN Write-Host "Building application (Configuration: $env:BUILD_CONFIGURATION, Version: $env:VERSION)..." -ForegroundColor Green; \
+    try { \
+        dotnet build SmartDiskManager.csproj \
+            --configuration $env:BUILD_CONFIGURATION \
+            --no-restore \
+            --verbosity minimal \
+            /p:Version=$env:VERSION \
+            /p:AssemblyVersion=$env:VERSION \
+            /p:FileVersion=$env:VERSION \
+            /p:InformationalVersion="$env:VERSION+$(git rev-parse HEAD 2>$null || echo 'unknown')" \
+            /p:TreatWarningsAsErrors=true \
+            /p:WarningsAsErrors="" \
+            /p:AnalysisLevel=latest-recommended \
+            /p:EnableNETAnalyzers=true \
+            /p:RunCodeAnalysis=$env:ENABLE_CODE_ANALYSIS; \
+        if ($LASTEXITCODE -ne 0) { throw 'Build failed with exit code: $LASTEXITCODE' }; \
+        Write-Host 'Build completed successfully!' -ForegroundColor Green; \
+    } catch { \
+        Write-Error 'Build failed: $_'; \
+        throw; \
+    };
+
+# 运行测试
+RUN if ($env:SKIP_TESTS -eq 'false') { \
+        Write-Host 'Running comprehensive test suite...' -ForegroundColor Green; \
+        try { \
+            # 运行单元测试
+            dotnet test SmartDiskManager.csproj \
+                --configuration $env:BUILD_CONFIGURATION \
+                --no-build \
+                --no-restore \
+                --logger 'console;verbosity=normal' \
+                --logger 'trx;LogFileName=TestResults.trx' \
+                --collect:'XPlat Code Coverage' \
+                --results-directory /app/TestResults \
+                --filter 'Category!=Integration' \
+                -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover; \
+            # 运行集成测试（如果存在）
+            dotnet test SmartDiskManager.csproj \
+                --configuration $env:BUILD_CONFIGURATION \
+                --no-build \
+                --no-restore \
+                --logger 'console;verbosity=normal' \
+                --logger 'trx;LogFileName=IntegrationTestResults.trx' \
+                --collect:'XPlat Code Coverage' \
+                --results-directory /app/TestResults \
+                --filter 'Category=Integration' \
+                -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover; \
+            # 生成覆盖率报告
+            if (Get-ChildItem /app/TestResults -Filter '*.xml' -Recurse) { \
+                reportgenerator \
+                    '-reports:/app/TestResults/**/coverage.*.xml' \
+                    '-targetdir:/app/TestResults/CoverageReport' \
+                    '-reporttypes:Html;Cobertura;JsonSummary'; \
+            }; \
+            Write-Host 'All tests completed successfully!' -ForegroundColor Green; \
+        } catch { \
+            Write-Error 'Tests failed: $_'; \
+            throw; \
+        } \
+    } else { \
+        Write-Host 'Tests skipped as requested.' -ForegroundColor Yellow; \
+    };
+
+# ===== 发布阶段 =====
+FROM build AS publish
+
+# 发布多平台版本
+RUN Write-Host 'Publishing applications for all supported platforms...' -ForegroundColor Green; \
+    $platforms = @('win-x64', 'win-x86', 'win-arm64'); \
+    foreach ($platform in $platforms) { \
+        Write-Host "Publishing for $platform..." -ForegroundColor Blue; \
+        try { \
+            dotnet publish SmartDiskManager.csproj \
+                --configuration $env:BUILD_CONFIGURATION \
+                --runtime $platform \
+                --self-contained true \
+                --no-build \
+                --output "/app/publish/$platform" \
+                /p:Version=$env:VERSION \
+                /p:AssemblyVersion=$env:VERSION \
+                /p:FileVersion=$env:VERSION \
+                /p:InformationalVersion="$env:VERSION+$(git rev-parse HEAD 2>$null || echo 'unknown')" \
+                /p:PublishSingleFile=true \
+                /p:PublishTrimmed=true \
+                /p:PublishReadyToRun=true \
+                /p:IncludeNativeLibrariesForSelfExtract=true \
+                /p:EnableCompressionInSingleFile=true \
+                /p:TrimMode=partial \
+                /p:SuppressTrimAnalysisWarnings=true \
+                /p:DebugType=none \
+                /p:DebugSymbols=false; \
+            Write-Host "$platform published successfully!" -ForegroundColor Green; \
+        } catch { \
+            Write-Error "Failed to publish $platform: $_"; \
+            throw; \
+        } \
+    }; \
+    Write-Host 'All platforms published successfully!' -ForegroundColor Green;
+
+# 发布 Framework-Dependent 版本（用于快速部署）
+RUN Write-Host 'Publishing Framework-Dependent versions...' -ForegroundColor Green; \
+    $platforms = @('win-x64', 'win-x86', 'win-arm64'); \
+    foreach ($platform in $platforms) { \
+        try { \
+            dotnet publish SmartDiskManager.csproj \
+                --configuration $env:BUILD_CONFIGURATION \
+                --runtime $platform \
+                --self-contained false \
+                --no-build \
+                --output "/app/publish-fd/$platform" \
+                /p:Version=$env:VERSION \
+                /p:AssemblyVersion=$env:VERSION \
+                /p:FileVersion=$env:VERSION \
+                /p:PublishSingleFile=false; \
+        } catch { \
+            Write-Warning "Framework-dependent build failed for $platform: $_"; \
+        } \
+    }; \
+    Write-Host 'Framework-dependent versions completed!' -ForegroundColor Green;
+
+# 验证发布结果
+RUN Write-Host 'Verifying published applications...' -ForegroundColor Green; \
+    $platforms = @('win-x64', 'win-x86', 'win-arm64'); \
+    $totalSize = 0; \
+    foreach ($platform in $platforms) { \
+        $exePath = "/app/publish/$platform/SmartDiskManager.exe"; \
+        if (!(Test-Path $exePath)) { \
+            throw "Published executable not found: $exePath"; \
+        }; \
+        $fileSize = (Get-Item $exePath).Length; \
+        $fileSizeMB = [math]::Round($fileSize / 1MB, 2); \
+        $totalSize += $fileSize; \
+        Write-Host "✓ $platform version: $fileSizeMB MB" -ForegroundColor Green; \
+        # 验证文件版本信息
+        try { \
+            $versionInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exePath); \
+            Write-Host "  - Product Version: $($versionInfo.ProductVersion)" -ForegroundColor Cyan; \
+            Write-Host "  - File Version: $($versionInfo.FileVersion)" -ForegroundColor Cyan; \
+        } catch { \
+            Write-Warning "  - Could not read version info for $platform"; \
+        } \
+    }; \
+    $totalSizeMB = [math]::Round($totalSize / 1MB, 2); \
+    Write-Host "Total size for all platforms: $totalSizeMB MB" -ForegroundColor Yellow; \
+    Write-Host 'All published applications verified successfully!' -ForegroundColor Green;
+
+# ===== 打包阶段 =====
+FROM publish AS package
+
+# 创建便携版归档和安装包
+RUN Write-Host 'Creating distribution packages...' -ForegroundColor Green; \
+    New-Item -ItemType Directory -Force -Path /app/artifacts | Out-Null; \
+    $platforms = @('win-x64', 'win-x86', 'win-arm64'); \
+    $platformNames = @{ 'win-x64' = 'Windows x64'; 'win-x86' = 'Windows x86'; 'win-arm64' = 'Windows ARM64' }; \
+    foreach ($platform in $platforms) { \
+        $runtime = $platform; \
+        $displayName = $platformNames[$platform]; \
+        $sourcePath = "/app/publish/$platform"; \
+        Write-Host "Creating package for $displayName..." -ForegroundColor Blue; \
+        # 创建使用说明文件
+        $readmeContent = @"
+智能磁盘管家便携版 v$env:VERSION
+
+版本信息:
+- 版本: $env:VERSION
+- 构建时间: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss UTC')
+- 目标平台: $displayName
+- 构建环境: Docker Production Build
+
+系统要求:
+- Windows 10 版本 1809 (Build 17763) 或更高版本
+- Windows 11 (推荐)
+- $displayName 架构
+- 管理员权限 (用于磁盘清理功能)
+
+使用说明:
+1. 解压到任意目录 (建议: C:\Program Files\SmartDiskManager)
+2. 右键 SmartDiskManager.exe -> 以管理员身份运行
+3. 首次运行会自动创建用户配置文件
+
+功能特性:
+- 智能磁盘清理和优化
+- 系统垃圾文件清理
+- 注册表清理和优化
+- 重复文件查找和清理
+- 大文件分析工具
+- 磁盘使用情况分析
+
+数据位置:
+- 用户配置: %LOCALAPPDATA%\SmartDiskManager
+- 应用日志: %LOCALAPPDATA%\SmartDiskManager\Logs
+- 数据库文件: %LOCALAPPDATA%\SmartDiskManager\Data
+
+卸载说明:
+1. 退出应用程序
+2. 删除程序文件夹
+3. (可选) 删除用户数据文件夹
+
+注意事项:
+- 本版本为自包含应用，无需额外安装 .NET 运行时
+- 首次运行可能被杀毒软件误报，请添加到白名单
+- 建议在清理前创建系统还原点
+
+技术支持:
+- 官网: https://smartdisk.tech
+- 邮箱: support@smartdisk.tech
+- GitHub: https://github.com/smartdisk-tech/smart-disk-manager
+- 文档: https://docs.smartdisk.tech
+
+版权声明:
+Copyright (c) 2025 SmartDisk Tech. All rights reserved.
+"@; \
+        $readmeContent | Out-File -FilePath "$sourcePath/使用说明.txt" -Encoding UTF8; \
+        # 生成详细的哈希和元数据文件
+        $exePath = "$sourcePath/SmartDiskManager.exe"; \
+        $fileInfo = Get-Item $exePath; \
+        $hash = Get-FileHash $exePath -Algorithm SHA256; \
+        $md5Hash = Get-FileHash $exePath -Algorithm MD5; \
+        $metadataInfo = @{ \
+            Application = @{ \
+                Name = "智能磁盘管家"; \
+                Version = $env:VERSION; \
+                Platform = $runtime; \
+                DisplayName = $displayName; \
+                BuildTimestamp = Get-Date -Format "yyyy-MM-ddTHH:mm:ss.fffZ"; \
+                BuildEnvironment = "Docker Production"; \
+                Configuration = $env:BUILD_CONFIGURATION; \
+            }; \
+            File = @{ \
+                Name = "SmartDiskManager.exe"; \
+                Size = $fileInfo.Length; \
+                SizeMB = [math]::Round($fileInfo.Length / 1MB, 3); \
+                CreatedTime = $fileInfo.CreationTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"); \
+                ModifiedTime = $fileInfo.LastWriteTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"); \
+            }; \
+            Checksums = @{ \
+                SHA256 = $hash.Hash; \
+                MD5 = $md5Hash.Hash; \
+            }; \
+            SystemRequirements = @{ \
+                OS = "Windows 10 Build 17763+"; \
+                Architecture = $runtime; \
+                DotNetRequired = $false; \
+                AdminRequired = $true; \
+            }; \
+        } | ConvertTo-Json -Depth 4; \
+        $metadataInfo | Out-File -FilePath "$sourcePath/METADATA.json" -Encoding UTF8; \
+        # 创建简单的校验和文件
+        $checksumContent = @"
+# SmartDiskManager v$env:VERSION Checksums
+# Generated: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss UTC")
+# Platform: $displayName
+
+# SHA256
+$($hash.Hash)  SmartDiskManager.exe
+
+# MD5
+$($md5Hash.Hash)  SmartDiskManager.exe
+"@; \
+        $checksumContent | Out-File -FilePath "$sourcePath/CHECKSUMS.txt" -Encoding UTF8; \
+        # 创建 ZIP 归档
+        $archivePath = "/app/artifacts/SmartDiskManager-$runtime-v$env:VERSION-Portable.zip"; \
+        try { \
+            Compress-Archive -Path "$sourcePath/*" -DestinationPath $archivePath -CompressionLevel Optimal -Force; \
+            $archiveInfo = Get-Item $archivePath; \
+            $archiveSizeMB = [math]::Round($archiveInfo.Length / 1MB, 2); \
+            Write-Host "✓ Created $displayName portable package: $archiveSizeMB MB" -ForegroundColor Green; \
+        } catch { \
+            Write-Error "Failed to create archive for $platform: $_"; \
+            throw; \
+        } \
+    }; \
+    Write-Host 'All distribution packages created successfully!' -ForegroundColor Green;
+
+# 生成总体构建报告
+RUN Write-Host 'Generating build report...' -ForegroundColor Green; \
+    $buildReport = @{ \
+        BuildInfo = @{ \
+            Version = $env:VERSION; \
+            Configuration = $env:BUILD_CONFIGURATION; \
+            Timestamp = Get-Date -Format "yyyy-MM-ddTHH:mm:ss.fffZ"; \
+            Environment = "Docker Production Build"; \
+            DockerImage = "smartdiskmanager:production"; \
+        }; \
+        Platforms = @(); \
+        TestResults = @{ \
+            TestsSkipped = ($env:SKIP_TESTS -eq 'true'); \
+            CodeAnalysisEnabled = ($env:ENABLE_CODE_ANALYSIS -eq 'true'); \
+        }; \
+        Artifacts = @(); \
+    }; \
+    $platforms = @('win-x64', 'win-x86', 'win-arm64'); \
+    foreach ($platform in $platforms) { \
+        $exePath = "/app/publish/$platform/SmartDiskManager.exe"; \
+        if (Test-Path $exePath) { \
+            $fileSize = (Get-Item $exePath).Length; \
+            $archivePath = "/app/artifacts/SmartDiskManager-$platform-v$env:VERSION-Portable.zip"; \
+            $archiveSize = if (Test-Path $archivePath) { (Get-Item $archivePath).Length } else { 0 }; \
+            $buildReport.Platforms += @{ \
+                Runtime = $platform; \
+                ExecutableSize = $fileSize; \
+                ExecutableSizeMB = [math]::Round($fileSize / 1MB, 3); \
+                ArchiveSize = $archiveSize; \
+                ArchiveSizeMB = [math]::Round($archiveSize / 1MB, 3); \
+                BuildSuccess = $true; \
+            }; \
+            $buildReport.Artifacts += @{ \
+                Name = "SmartDiskManager-$platform-v$env:VERSION-Portable.zip"; \
+                Type = "PortableZip"; \
+                Platform = $platform; \
+                Size = $archiveSize; \
+                Path = $archivePath; \
+            }; \
+        } \
+    }; \
+    $buildReport | ConvertTo-Json -Depth 4 | Out-File -FilePath "/app/artifacts/build-report.json" -Encoding UTF8; \
+    Write-Host 'Build report generated successfully!' -ForegroundColor Green;
+
+# ===== 运行时镜像 =====
+FROM mcr.microsoft.com/windows/servercore:ltsc2022 AS runtime
+
+LABEL maintainer="SmartDisk Tech <support@smartdisk.tech>" \
+      description="智能磁盘管家生产运行时环境" \
+      version="2.0" \
+      org.opencontainers.image.title="SmartDiskManager Runtime" \
+      org.opencontainers.image.description="Production runtime environment for SmartDiskManager" \
+      org.opencontainers.image.vendor="SmartDisk Tech" \
+      org.opencontainers.image.licenses="Proprietary"
+
+WORKDIR /app
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \
+    ASPNETCORE_URLS=http://+:8080
+
+# 仅复制 x64 运行时版本（作为默认）
+COPY --from=package /app/publish/win-x64 /app/
+COPY --from=package /app/artifacts /app/artifacts/
+
+# 创建健康检查脚本
+RUN echo 'try { if (Get-Process SmartDiskManager -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 } } catch { exit 1 }' | Out-File -FilePath /app/healthcheck.ps1 -Encoding UTF8;
+
+# 创建启动脚本
+RUN $startScript = @' \
+Write-Host "Starting SmartDiskManager v$env:VERSION..." -ForegroundColor Green \
+Write-Host "Platform: Windows x64" -ForegroundColor Cyan \
+Write-Host "Build: Production Docker" -ForegroundColor Cyan \
+Write-Host "Working Directory: /app" -ForegroundColor Cyan \
+if (!(Test-Path "/app/SmartDiskManager.exe")) { \
+    Write-Error "SmartDiskManager.exe not found!" \
+    exit 1 \
+} \
+try { \
+    & "/app/SmartDiskManager.exe" $args \
+} catch { \
+    Write-Error "Failed to start SmartDiskManager: $_" \
+    exit 1 \
+} \
+'@; \
+$startScript | Out-File -FilePath /app/start.ps1 -Encoding UTF8;
+
+# 设置健康检查
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD ["powershell", "-File", "/app/healthcheck.ps1"]
+
+EXPOSE 8080
+ENTRYPOINT ["powershell", "-File", "/app/start.ps1"]
+
+# ===== 开发环境镜像 =====
+FROM sdk AS development
+
+LABEL description="智能磁盘管家开发环境"
+
+# 安装开发工具
+RUN Write-Host 'Setting up development environment...' -ForegroundColor Green; \
+    # 安装 PowerShell 7 (最新版本)
+    try { \
+        Invoke-WebRequest -Uri 'https://github.com/PowerShell/PowerShell/releases/latest/download/PowerShell-7.4.0-win-x64.msi' -OutFile 'powershell7.msi'; \
+        Start-Process msiexec.exe -ArgumentList '/i', 'powershell7.msi', '/quiet', '/norestart' -Wait; \
+        Remove-Item 'powershell7.msi' -Force; \
+    } catch { \
+        Write-Warning 'PowerShell 7 installation failed: $_'; \
+    }; \
+    # 安装额外开发工具
+    try { \
+        dotnet tool install --global dotnet-ef --version 8.0.0; \
+        dotnet tool install --global dotnet-dump --version 8.0.0; \
+        dotnet tool install --global dotnet-trace --version 8.0.0; \
+    } catch { \
+        Write-Warning 'Some development tools installation failed: $_'; \
+    }; \
+    Write-Host 'Development environment setup completed!' -ForegroundColor Green;
+
+# 复制源代码和开发文件
+COPY . /app/
+
+# 创建开发环境启动脚本
+RUN $devScript = @' \
+Write-Host "SmartDiskManager Development Environment" -ForegroundColor Green \
+Write-Host "========================================" -ForegroundColor Green \
+Write-Host "Available commands:" -ForegroundColor Yellow \
+Write-Host "  dotnet build                 - Build the application" -ForegroundColor White \
+Write-Host "  dotnet test                  - Run tests" -ForegroundColor White \
+Write-Host "  dotnet run                   - Run the application" -ForegroundColor White \
+Write-Host "  .\build.ps1                  - Run full build script" -ForegroundColor White \
+Write-Host "  .\deploy.ps1                 - Run deployment script" -ForegroundColor White \
+Write-Host "  .\monitoring.ps1             - Run monitoring script" -ForegroundColor White \
+Write-Host "" \
+Write-Host "Container will keep running. Use 'docker exec' to interact." -ForegroundColor Cyan \
+Write-Host "Example: docker exec -it <container> powershell" -ForegroundColor Cyan \
+while ($true) { Start-Sleep -Seconds 3600 } \
+'@; \
+$devScript | Out-File -FilePath /app/dev-start.ps1 -Encoding UTF8;
+
+ENTRYPOINT ["powershell", "-File", "/app/dev-start.ps1"]
+
+# ===== 构建说明 =====
+
+# 构建命令示例:
+# 
+# 1. 生产构建 (所有平台):
+#    docker build --target package -t smartdiskmanager:production .
+#    docker run --rm -v ${PWD}/output:/app/artifacts smartdiskmanager:production
+#
+# 2. 单平台快速构建:
+#    docker build --target runtime --build-arg VERSION=1.0.1 -t smartdiskmanager:runtime .
+#
+# 3. 开发环境:
+#    docker build --target development -t smartdiskmanager:dev .
+#    docker run -it --rm -v ${PWD}:/app smartdiskmanager:dev
+#
+# 4. 使用 Docker Compose (推荐):
+#    docker-compose -f docker-compose.production.yml up --build

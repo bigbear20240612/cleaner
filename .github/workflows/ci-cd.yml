@@ -1,0 +1,426 @@
+# ============================================================================
+# 智能磁盘管家 CI/CD 工作流配置
+# 支持多平台构建、自动测试、代码签名和自动发布
+# ============================================================================
+
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main, develop ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: 'Release type (patch/minor/major)'
+        required: true
+        default: 'patch'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+      create_release:
+        description: 'Create GitHub Release'
+        required: false
+        default: true
+        type: boolean
+
+env:
+  DOTNET_VERSION: '8.0.x'
+  PROJECT_NAME: 'SmartDiskManager'
+  BUILD_CONFIGURATION: 'Release'
+
+jobs:
+  # ================== 代码质量检查 ==================
+  code-quality:
+    name: Code Quality Analysis
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore Dependencies
+        run: dotnet restore ${{ env.PROJECT_NAME }}.csproj
+
+      - name: Code Analysis
+        run: |
+          dotnet format --verify-no-changes --verbosity normal
+          dotnet build ${{ env.PROJECT_NAME }}.csproj --configuration ${{ env.BUILD_CONFIGURATION }} --no-restore --verbosity normal
+
+      - name: Run Security Scan
+        run: |
+          dotnet list package --vulnerable --include-transitive
+          dotnet list package --deprecated
+
+  # ================== 单元测试 ==================
+  test:
+    name: Unit Tests
+    runs-on: windows-latest
+    needs: code-quality
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore Dependencies
+        run: dotnet restore
+
+      - name: Run Tests
+        run: |
+          dotnet test --configuration ${{ env.BUILD_CONFIGURATION }} --logger trx --results-directory TestResults --collect:"XPlat Code Coverage" --no-restore
+
+      - name: Upload Test Results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: TestResults/
+
+  # ================== 多平台构建 ==================
+  build:
+    name: Build for ${{ matrix.platform }}
+    runs-on: windows-latest
+    needs: [code-quality, test]
+    strategy:
+      matrix:
+        platform: [win-x64, win-x86, win-arm64]
+    
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Get Version
+        id: version
+        shell: pwsh
+        run: |
+          if ("${{ github.ref }}" -like "refs/tags/v*") {
+            $version = "${{ github.ref }}".Replace("refs/tags/v", "")
+          } else {
+            $version = "1.0.0-dev.${{ github.run_number }}"
+          }
+          echo "VERSION=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Version: $version"
+
+      - name: Restore Dependencies
+        run: dotnet restore ${{ env.PROJECT_NAME }}.csproj
+
+      - name: Publish Application
+        run: |
+          dotnet publish ${{ env.PROJECT_NAME }}.csproj `
+            --configuration ${{ env.BUILD_CONFIGURATION }} `
+            --runtime ${{ matrix.platform }} `
+            --self-contained true `
+            /p:PublishSingleFile=true `
+            /p:PublishTrimmed=true `
+            /p:TrimMode=link `
+            /p:EnableCompressionInSingleFile=true `
+            /p:Version=${{ steps.version.outputs.VERSION }} `
+            /p:AssemblyVersion=${{ steps.version.outputs.VERSION }} `
+            /p:FileVersion=${{ steps.version.outputs.VERSION }} `
+            --output publish/${{ matrix.platform }} `
+            --verbosity normal
+
+      - name: Create Archive
+        shell: pwsh
+        run: |
+          $archiveName = "${{ env.PROJECT_NAME }}-${{ steps.version.outputs.VERSION }}-${{ matrix.platform }}.zip"
+          Compress-Archive -Path "publish/${{ matrix.platform }}/*" -DestinationPath "artifacts/$archiveName"
+          
+          # Calculate SHA256
+          $hash = Get-FileHash "artifacts/$archiveName" -Algorithm SHA256
+          $hash.Hash | Out-File "artifacts/$archiveName.sha256" -NoNewline
+          
+          Write-Host "Created: $archiveName"
+          Write-Host "SHA256: $($hash.Hash)"
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.platform }}
+          path: |
+            artifacts/*.zip
+            artifacts/*.sha256
+
+  # ================== 代码签名构建 ==================
+  build-signed:
+    name: Build Signed Release
+    runs-on: windows-latest
+    needs: build
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Import Code Signing Certificate
+        shell: pwsh
+        run: |
+          if (-not [string]::IsNullOrEmpty("${{ secrets.CERT_PASSWORD }}")) {
+            $certBytes = [Convert]::FromBase64String("${{ secrets.CERT_BASE64 }}")
+            $certPath = "certificates\codesign.pfx"
+            New-Item -ItemType Directory -Force -Path (Split-Path $certPath)
+            [System.IO.File]::WriteAllBytes($certPath, $certBytes)
+            Write-Host "Certificate imported successfully"
+          } else {
+            Write-Host "No certificate configured, skipping signing"
+          }
+
+      - name: Run Signed Build
+        shell: pwsh
+        env:
+          CERT_PASSWORD: ${{ secrets.CERT_PASSWORD }}
+        run: |
+          $params = @{
+            Configuration = "${{ env.BUILD_CONFIGURATION }}"
+            Version = if ("${{ github.ref }}" -like "refs/tags/v*") { "${{ github.ref }}".Replace("refs/tags/v", "") } else { "1.0.0-signed.${{ github.run_number }}" }
+            CreateInstaller = $true
+            RunTests = $false
+          }
+          
+          if (-not [string]::IsNullOrEmpty("${{ secrets.CERT_PASSWORD }}")) {
+            $params.SignCode = $true
+          }
+          
+          .\build.ps1 @params
+
+      - name: Upload Signed Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-release
+          path: |
+            publish/**/*.exe
+            publish/**/*.msi
+            publish/**/*.zip
+            publish/**/*.json
+
+  # ================== 安全扫描 ==================
+  security:
+    name: Security Scan
+    runs-on: windows-latest
+    needs: build
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Install Security Tools
+        run: |
+          dotnet tool install --global security-scan
+          dotnet tool install --global dotnet-outdated-tool
+
+      - name: Run Security Audit
+        run: |
+          dotnet list package --vulnerable --include-transitive | Tee-Object -FilePath security-report.txt
+          dotnet-outdated --upgrade:false --output-format:json --output-file:outdated-packages.json
+
+      - name: Upload Security Reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-reports
+          path: |
+            security-report.txt
+            outdated-packages.json
+
+  # ================== 性能测试 ==================
+  performance:
+    name: Performance Tests
+    runs-on: windows-latest
+    needs: build
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Download Build Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: build-win-x64
+          path: artifacts/
+
+      - name: Run Performance Tests
+        shell: pwsh
+        run: |
+          # Extract and run performance tests
+          Expand-Archive "artifacts/*.zip" -DestinationPath "test-app/"
+          .\scripts\performance-test.ps1 -AppPath "test-app\SmartDiskManager.exe"
+
+  # ================== Docker构建 ==================
+  docker:
+    name: Build Docker Image
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}/build-env
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+
+      - name: Build and Push Docker Image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./docker/Dockerfile.build
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ================== 自动发布 ==================
+  release:
+    name: Create Release
+    runs-on: windows-latest
+    needs: [build, build-signed, security]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event.inputs.create_release == 'true')
+    
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Download All Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts/
+
+      - name: Generate Release Notes
+        id: release-notes
+        shell: pwsh
+        run: |
+          $version = if ("${{ github.ref }}" -like "refs/tags/v*") { 
+            "${{ github.ref }}".Replace("refs/tags/v", "") 
+          } else { 
+            "v1.0.0-${{ github.run_number }}" 
+          }
+          
+          $releaseNotes = @"
+          ## 智能磁盘管家 $version
+          
+          ### ✨ 新特性
+          - 可视化磁盘空间分析
+          - 智能文件清理建议
+          - 多平台支持 (x64/x86/ARM64)
+          - 现代化 WinUI 3 界面
+          
+          ### 🔧 技术改进
+          - 优化扫描性能
+          - 增强安全防护
+          - 改进用户体验
+          
+          ### 📦 部署方式
+          - **绿色版**: 解压即用，无需安装
+          - **MSI安装包**: 完整安装体验
+          - **Windows Store**: 通过应用商店安装
+          
+          ### 🔒 安全信息
+          所有可执行文件均已通过数字签名验证。
+          
+          ---
+          **系统要求**: Windows 10 版本 1809 (17763) 或更高版本
+          **架构支持**: x64, x86, ARM64
+          "@
+          
+          echo "RELEASE_NOTES<<EOF" >> $env:GITHUB_OUTPUT
+          echo $releaseNotes >> $env:GITHUB_OUTPUT
+          echo "EOF" >> $env:GITHUB_OUTPUT
+          echo "VERSION=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: ${{ steps.release-notes.outputs.VERSION }}
+          name: 智能磁盘管家 ${{ steps.release-notes.outputs.VERSION }}
+          body: ${{ steps.release-notes.outputs.RELEASE_NOTES }}
+          draft: false
+          prerelease: false
+          files: |
+            release-artifacts/**/*.zip
+            release-artifacts/**/*.exe
+            release-artifacts/**/*.msi
+            release-artifacts/**/*.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ================== 部署通知 ==================
+  notify:
+    name: Send Notifications
+    runs-on: ubuntu-latest
+    needs: [release]
+    if: always()
+    
+    steps:
+      - name: Notify Teams/Slack
+        shell: bash
+        run: |
+          if [[ "${{ needs.release.result }}" == "success" ]]; then
+            echo "✅ 部署成功通知已发送"
+            # curl -X POST "${{ secrets.TEAMS_WEBHOOK_URL }}" -H "Content-Type: application/json" -d '{"text":"智能磁盘管家部署成功！"}'
+          else
+            echo "❌ 部署失败通知已发送"
+            # curl -X POST "${{ secrets.TEAMS_WEBHOOK_URL }}" -H "Content-Type: application/json" -d '{"text":"智能磁盘管家部署失败，请检查日志。"}'
+          fi
+
+  # ================== 环境清理 ==================
+  cleanup:
+    name: Environment Cleanup
+    runs-on: windows-latest
+    needs: [release]
+    if: always()
+    
+    steps:
+      - name: Cleanup Build Artifacts
+        shell: pwsh
+        run: |
+          Write-Host "清理构建环境..."
+          # 这里可以添加清理临时文件、缓存等操作

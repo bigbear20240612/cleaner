@@ -1,0 +1,168 @@
+version: '3.8'
+
+services:
+  # 主构建服务
+  build-x64:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: ci-build
+      args:
+        BUILD_CONFIGURATION: Release
+        VERSION: ${VERSION:-1.0.0}
+        RUNTIME: win-x64
+    volumes:
+      - ./artifacts:/app/artifacts
+      - ./publish:/app/publish
+    environment:
+      - BUILD_CONFIGURATION=Release
+      - RUNTIME=win-x64
+      - VERSION=${VERSION:-1.0.0}
+    command: >
+      powershell -Command "
+        Write-Host '开始构建 win-x64 版本...';
+        ./build.ps1 -Configuration Release -Platform x64 -Version $env:VERSION;
+        Write-Host '构建完成！';
+      "
+
+  build-x86:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: ci-build
+      args:
+        BUILD_CONFIGURATION: Release
+        VERSION: ${VERSION:-1.0.0}
+        RUNTIME: win-x86
+    volumes:
+      - ./artifacts:/app/artifacts
+      - ./publish:/app/publish
+    environment:
+      - BUILD_CONFIGURATION=Release
+      - RUNTIME=win-x86
+      - VERSION=${VERSION:-1.0.0}
+    command: >
+      powershell -Command "
+        Write-Host '开始构建 win-x86 版本...';
+        ./build.ps1 -Configuration Release -Platform x86 -Version $env:VERSION;
+        Write-Host '构建完成！';
+      "
+
+  build-arm64:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: ci-build
+      args:
+        BUILD_CONFIGURATION: Release
+        VERSION: ${VERSION:-1.0.0}
+        RUNTIME: win-arm64
+    volumes:
+      - ./artifacts:/app/artifacts
+      - ./publish:/app/publish
+    environment:
+      - BUILD_CONFIGURATION=Release
+      - RUNTIME=win-arm64
+      - VERSION=${VERSION:-1.0.0}
+    command: >
+      powershell -Command "
+        Write-Host '开始构建 win-arm64 版本...';
+        ./build.ps1 -Configuration Release -Platform ARM64 -Version $env:VERSION;
+        Write-Host '构建完成！';
+      "
+
+  # 测试服务
+  test:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: build-env
+    volumes:
+      - ./TestResults:/app/TestResults
+      - ./coverage:/app/coverage
+    environment:
+      - BUILD_CONFIGURATION=Release
+    command: >
+      powershell -Command "
+        Write-Host '开始运行测试...';
+        dotnet test --configuration Release --logger trx --collect:'XPlat Code Coverage' --results-directory ./TestResults;
+        Write-Host '测试完成！';
+      "
+
+  # 代码质量分析
+  sonarqube-analysis:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: ci-build
+    volumes:
+      - ./sonar-reports:/app/sonar-reports
+    environment:
+      - SONAR_TOKEN=${SONAR_TOKEN}
+      - SONAR_HOST_URL=${SONAR_HOST_URL:-https://sonarcloud.io}
+      - SONAR_PROJECT_KEY=${SONAR_PROJECT_KEY:-smartdiskmanager}
+    command: >
+      powershell -Command "
+        Write-Host '开始 SonarQube 分析...';
+        dotnet sonarscanner begin /k:$env:SONAR_PROJECT_KEY /o:smartdisk-tech /d:sonar.login=$env:SONAR_TOKEN /d:sonar.host.url=$env:SONAR_HOST_URL;
+        dotnet build --configuration Release;
+        dotnet test --configuration Release --collect:'XPlat Code Coverage';
+        dotnet sonarscanner end /d:sonar.login=$env:SONAR_TOKEN;
+        Write-Host 'SonarQube 分析完成！';
+      "
+
+  # 安全扫描
+  security-scan:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: build-env
+    volumes:
+      - ./security-reports:/app/security-reports
+    command: >
+      powershell -Command "
+        Write-Host '开始安全扫描...';
+        dotnet list package --vulnerable --include-transitive > ./security-reports/vulnerable-packages.txt;
+        dotnet list package --outdated > ./security-reports/outdated-packages.txt;
+        Write-Host '安全扫描完成！';
+      "
+
+  # 文档生成
+  docs-generation:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: build-env
+    volumes:
+      - ./docs:/app/docs
+    command: >
+      powershell -Command "
+        Write-Host '开始生成文档...';
+        dotnet tool install --global DocFX.Console;
+        docfx metadata;
+        docfx build;
+        Write-Host '文档生成完成！';
+      "
+
+# 使用示例：
+
+# 1. 构建所有平台版本
+# docker-compose -f docker-compose.build.yml up build-x64 build-x86 build-arm64
+
+# 2. 运行测试
+# docker-compose -f docker-compose.build.yml up test
+
+# 3. 完整的 CI/CD 流程
+# docker-compose -f docker-compose.build.yml up test security-scan build-x64 build-x86 build-arm64
+
+# 4. 代码质量分析
+# SONAR_TOKEN=your_token docker-compose -f docker-compose.build.yml up sonarqube-analysis
+
+volumes:
+  artifacts:
+  publish:
+  test-results:
+  coverage:
+  sonar-reports:
+  security-reports:
+  docs:

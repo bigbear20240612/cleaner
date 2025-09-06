@@ -1,0 +1,386 @@
+# ===============================================================================
+# 智能磁盘管家生产环境部署配置
+# ===============================================================================
+
+# 应用程序基本信息
+application:
+  name: "智能磁盘管家"
+  version: "${VERSION:-1.0.0}"
+  environment: "production"
+  description: "专业的Windows磁盘清理和优化工具"
+
+# 部署配置
+deployment:
+  # 部署策略
+  strategy: "blue-green"  # blue-green, rolling, recreate
+  timeout: 300  # 部署超时时间（秒）
+  
+  # 部署路径
+  paths:
+    base: "C:\\Production\\SmartDiskManager"
+    backup: "C:\\Backups\\SmartDiskManager"
+    logs: "C:\\Production\\SmartDiskManager\\Logs"
+    data: "C:\\Production\\SmartDiskManager\\Data"
+    config: "C:\\Production\\SmartDiskManager\\Config"
+  
+  # 平台支持
+  platforms:
+    - name: "win-x64"
+      primary: true
+      description: "Windows x64"
+    - name: "win-x86" 
+      primary: false
+      description: "Windows x86"
+    - name: "win-arm64"
+      primary: false
+      description: "Windows ARM64"
+  
+  # 部署前检查
+  pre_deployment:
+    checks:
+      - name: "disk_space"
+        type: "powershell"
+        script: |
+          $freeSpace = (Get-WmiObject -Class Win32_LogicalDisk -Filter "DeviceID='C:'").FreeSpace / 1GB
+          if ($freeSpace -lt 5) {
+            throw "磁盘空间不足：需要至少5GB可用空间，当前可用：$([math]::Round($freeSpace, 2))GB"
+          }
+        required: true
+        
+      - name: "system_requirements"
+        type: "powershell" 
+        script: |
+          # 检查操作系统版本
+          $osVersion = [System.Environment]::OSVersion.Version
+          $minVersion = [Version]"10.0.17763"  # Windows 10 1809
+          if ($osVersion -lt $minVersion) {
+            throw "操作系统版本过低：需要Windows 10 1809 (17763)或更高版本"
+          }
+          
+          # 检查.NET运行时（如果是Framework-Dependent版本）
+          try {
+            $dotnetVersion = dotnet --version 2>$null
+            Write-Host "检测到.NET版本：$dotnetVersion"
+          } catch {
+            Write-Host ".NET运行时未安装（自包含版本无需安装）"
+          }
+        required: true
+        
+      - name: "service_availability"
+        type: "powershell"
+        script: |
+          # 检查关键服务状态
+          $services = @('Winmgmt', 'EventLog', 'BITS')
+          foreach ($service in $services) {
+            $svc = Get-Service -Name $service -ErrorAction SilentlyContinue
+            if (!$svc -or $svc.Status -ne 'Running') {
+              throw "关键服务 $service 未运行"
+            }
+          }
+        required: true
+
+# 服务配置
+service:
+  name: "SmartDiskManagerService"
+  display_name: "智能磁盘管家服务"
+  description: "智能磁盘管家后台服务，负责定时清理和系统优化"
+  
+  # 服务启动配置
+  startup_type: "automatic"  # automatic, manual, disabled
+  delayed_start: true
+  failure_actions:
+    - action: "restart"
+      delay: 5000  # 5秒后重启
+    - action: "restart" 
+      delay: 10000  # 10秒后重启
+    - action: "none"
+      delay: 0
+  
+  # 服务账户
+  service_account:
+    type: "LocalSystem"  # LocalSystem, NetworkService, LocalService, custom
+    # username: ""  # 自定义账户时使用
+    # password: ""  # 自定义账户时使用
+
+# 数据库配置
+database:
+  type: "sqlite"
+  connection_string: "Data Source=${DEPLOYMENT_PATH}\\Data\\smartdisk.db;Version=3;"
+  backup:
+    enabled: true
+    interval: "daily"  # hourly, daily, weekly
+    retention_days: 30
+    compression: true
+  
+  # 数据库维护
+  maintenance:
+    vacuum_enabled: true
+    vacuum_schedule: "weekly"
+    integrity_check: true
+
+# 日志配置
+logging:
+  level: "Information"  # Trace, Debug, Information, Warning, Error, Fatal
+  
+  # 文件日志
+  file:
+    enabled: true
+    path: "${DEPLOYMENT_PATH}\\Logs\\app-.txt"
+    rolling_interval: "Day"
+    retention_files: 14
+    file_size_limit: 10485760  # 10MB
+    
+  # Windows事件日志
+  event_log:
+    enabled: true
+    source: "SmartDiskManager"
+    log_name: "Application"
+    
+  # 性能计数器日志
+  performance:
+    enabled: true
+    interval: 300  # 5分钟
+    retention_days: 7
+
+# 监控配置
+monitoring:
+  health_check:
+    enabled: true
+    endpoint: "/health"
+    interval: 30  # 秒
+    timeout: 10   # 秒
+    
+  # 性能指标
+  metrics:
+    enabled: true
+    collection_interval: 60  # 秒
+    
+    # CPU监控
+    cpu:
+      threshold_warning: 70   # %
+      threshold_critical: 90  # %
+      
+    # 内存监控  
+    memory:
+      threshold_warning: 512  # MB
+      threshold_critical: 1024 # MB
+      
+    # 磁盘监控
+    disk:
+      free_space_warning: 10   # GB
+      free_space_critical: 5   # GB
+      
+  # 告警配置
+  alerts:
+    enabled: true
+    channels:
+      - type: "event_log"
+        enabled: true
+      - type: "email"
+        enabled: false
+        smtp_server: ""
+        recipients: []
+      - type: "webhook"
+        enabled: false
+        url: ""
+
+# 安全配置
+security:
+  # 代码签名验证
+  code_signing:
+    verify: true
+    trusted_publishers: 
+      - "SmartDisk Tech"
+    
+  # 防病毒排除
+  antivirus_exclusions:
+    files:
+      - "${DEPLOYMENT_PATH}\\SmartDiskManager.exe"
+    folders:
+      - "${DEPLOYMENT_PATH}"
+      - "${DEPLOYMENT_PATH}\\Data"
+      - "${DEPLOYMENT_PATH}\\Logs"
+    processes:
+      - "SmartDiskManager.exe"
+      
+  # Windows Defender排除
+  defender_exclusions:
+    enabled: true
+    auto_configure: true
+
+# 网络配置
+network:
+  # HTTP监听配置
+  http:
+    enabled: false
+    port: 8080
+    bind_address: "localhost"
+    
+  # HTTPS配置  
+  https:
+    enabled: false
+    port: 8443
+    certificate_path: ""
+    certificate_password: ""
+    
+  # 防火墙规则
+  firewall:
+    enabled: false
+    rules: []
+
+# 备份配置
+backup:
+  # 应用程序备份
+  application:
+    enabled: true
+    schedule: "0 2 * * *"  # 每天凌晨2点
+    retention_days: 30
+    include_data: true
+    include_logs: false
+    compression: true
+    
+  # 配置备份
+  configuration:
+    enabled: true
+    schedule: "0 1 * * *"  # 每天凌晨1点
+    retention_days: 90
+    
+  # 备份验证
+  verification:
+    enabled: true
+    schedule: "0 3 * * 0"  # 每周日凌晨3点
+
+# 更新配置
+updates:
+  # 自动更新
+  auto_update:
+    enabled: false  # 生产环境建议手动更新
+    channel: "stable"
+    check_interval: "daily"
+    
+  # 更新窗口
+  maintenance_window:
+    enabled: true
+    start_time: "02:00"
+    end_time: "04:00"
+    timezone: "Asia/Shanghai"
+    
+  # 回滚配置
+  rollback:
+    enabled: true
+    backup_before_update: true
+    automatic_rollback: false
+
+# 性能优化
+performance:
+  # 启动优化
+  startup:
+    priority: "high"
+    affinity: "auto"  # auto, or specific CPU mask
+    
+  # 内存优化
+  memory:
+    working_set_limit: 2048  # MB，0表示无限制
+    garbage_collection: "server"  # server, workstation
+    
+  # 磁盘I/O优化
+  disk_io:
+    priority: "normal"  # low, normal, high
+    
+  # 网络优化
+  network:
+    connection_limit: 100
+    timeout: 30
+
+# 环境变量
+environment_variables:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  DOTNET_ENVIRONMENT: "Production"
+  SMARTDISK_ENVIRONMENT: "Production"
+  SMARTDISK_CONFIG_PATH: "${DEPLOYMENT_PATH}\\Config"
+  SMARTDISK_DATA_PATH: "${DEPLOYMENT_PATH}\\Data"
+  SMARTDISK_LOG_PATH: "${DEPLOYMENT_PATH}\\Logs"
+
+# 部署后验证
+post_deployment:
+  verification:
+    enabled: true
+    tests:
+      - name: "service_start"
+        type: "powershell"
+        script: |
+          Start-Sleep -Seconds 10
+          $service = Get-Service -Name "SmartDiskManagerService" -ErrorAction SilentlyContinue
+          if (!$service -or $service.Status -ne 'Running') {
+            throw "服务未正确启动"
+          }
+          Write-Host "服务启动验证通过"
+        timeout: 60
+        
+      - name: "application_response"
+        type: "powershell" 
+        script: |
+          $process = Get-Process -Name "SmartDiskManager" -ErrorAction SilentlyContinue
+          if (!$process) {
+            throw "应用程序进程未找到"
+          }
+          Write-Host "应用程序响应验证通过"
+        timeout: 30
+        
+      - name: "database_connection"
+        type: "powershell"
+        script: |
+          $dbPath = "${DEPLOYMENT_PATH}\\Data\\smartdisk.db"
+          if (!(Test-Path $dbPath)) {
+            throw "数据库文件不存在：$dbPath"
+          }
+          Write-Host "数据库连接验证通过"
+        timeout: 10
+        
+  # smoke tests
+  smoke_tests:
+    enabled: true
+    timeout: 300
+    tests:
+      - name: "basic_functionality"
+        description: "基本功能验证"
+        script: |
+          # 验证基本功能是否正常
+          Write-Host "执行基本功能验证..."
+          # 这里可以添加具体的功能测试脚本
+
+# 故障恢复
+disaster_recovery:
+  # 自动故障检测
+  failure_detection:
+    enabled: true
+    checks:
+      - name: "process_health"
+        interval: 60
+        script: |
+          $process = Get-Process -Name "SmartDiskManager" -ErrorAction SilentlyContinue
+          if (!$process) { exit 1 }
+          
+      - name: "service_health"
+        interval: 120
+        script: |
+          $service = Get-Service -Name "SmartDiskManagerService" -ErrorAction SilentlyContinue
+          if (!$service -or $service.Status -ne 'Running') { exit 1 }
+          
+  # 自动恢复动作
+  recovery_actions:
+    - condition: "process_failure"
+      actions:
+        - type: "restart_service"
+          max_attempts: 3
+        - type: "restart_application"
+          max_attempts: 2
+        - type: "alert"
+          
+    - condition: "service_failure"  
+      actions:
+        - type: "restart_service"
+          max_attempts: 3
+        - type: "alert"
+        - type: "rollback"
+          max_attempts: 1

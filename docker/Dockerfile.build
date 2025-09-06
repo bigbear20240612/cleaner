@@ -1,0 +1,48 @@
+# ============================================================================
+# 智能磁盘管家 Docker 构建环境
+# 提供一致的构建环境，支持多平台构建和 CI/CD 集成
+# ============================================================================
+
+# 使用官方 .NET SDK 作为基础镜像
+FROM mcr.microsoft.com/dotnet/sdk:8.0-windowsservercore-ltsc2022 AS build-env
+
+# 设置环境变量
+ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
+    NUGET_XMLDOC_MODE=skip \
+    DOTNET_NOLOGO=1
+
+# 安装必要工具
+RUN powershell -Command \
+    Set-ExecutionPolicy Bypass -Scope Process -Force; \
+    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; \
+    iex ((New-Object System.Net.WebClient).DownloadString('https://chocolatey.org/install.ps1')); \
+    choco install git -y; \
+    choco install 7zip -y; \
+    choco install nsis -y
+
+# 设置工作目录
+WORKDIR /app
+
+# 复制项目文件
+COPY SmartDiskManager.csproj .
+COPY NuGet.config .
+
+# 还原依赖项
+RUN dotnet restore SmartDiskManager.csproj
+
+# 复制源代码
+COPY . .
+
+# 构建脚本
+RUN powershell -File build.ps1 -Configuration Release -Platform win-x64 -CreateInstaller
+
+# 运行时镜像
+FROM mcr.microsoft.com/windows/nanoserver:ltsc2022 AS runtime
+
+# 复制构建输出
+COPY --from=build-env /app/publish /app
+
+# 设置入口点
+WORKDIR /app
+ENTRYPOINT ["SmartDiskManager.exe"]
